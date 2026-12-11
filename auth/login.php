@@ -17,9 +17,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     }
     exit;
   }
-  } else {
-    $error = "Wrong email or password.";
-  }
+}
 ?>
 
 <!doctype html>
