@@ -13,7 +13,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     if ($user["status"] == "denied") {
       header("Location: revise.php");
     } else {
-      header("Location: ../index.php");
+      header("Location: ../resident/dashboard.php");
     }
     exit;
   }

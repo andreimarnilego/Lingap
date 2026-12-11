@@ -9,21 +9,19 @@
 
   <div class="container d-flex flex-column text-center justify-content-center min-vh-100">
     <div class="row">
-      <div class="col">
-        <h4>Web-based Relief operation for Brgy. San Roque</h4>
+      <div class="col p-3">
+        <h4 class="fw-semibold">Web-based Relief operation for Brgy. San Roque</h4>
       </div>
     </div>
     <div class="row">
       <div class="col">
-        <h1>Lingap</h1>
+        <h1 class="fw-bold" style="letter-spacing: 2px;">Lingap</h1>
       </div>
     </div>
     <div class="row">
-      <div class="col">
+      <div class="col p-3 fw-medium">
         <p>Lingap is a web-based relief operation system that aims to provide efficient and effective
-          assistance to the residents of Brgy. San Roque during times of crisis or disaster.
-          Our platform allows residents to easily request for aid, track the status of their requests, and
-          receive timely updates on relief efforts.</p>
+          assistance to the residents of Brgy. San Roque during times of crisis or disaster.</p>
       </div>
     </div>
   </div>
