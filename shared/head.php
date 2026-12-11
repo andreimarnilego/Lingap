@@ -1,5 +1,6 @@
 <?php
 date_default_timezone_set('Asia/Manila');
+$base = "/3.1%20FINALS/Lingap/";
 ?>
 
 <head>

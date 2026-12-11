@@ -53,8 +53,11 @@ $user = pg_fetch_assoc($result);
                 <?php } ?>
 
                 <div class="text-center mb-4">
-                    <img src="../auth/<?php echo $user["id_photo"] ?>" class="img-fluid rounded" style="max-height: 150px;">
-                    <div class="small text-muted mt-1">Submitted ID</div>
+                    <?php if (!empty($user["profile_pic"])) { ?>
+                        <img src="<?php echo $base . $user["profile_pic"] ?>" class="rounded-circle" style="width: 120px; height: 120px; object-fit: cover;">
+                    <?php } else { ?>
+                        <i class="fa fa-user-circle" style="font-size: 120px;"></i>
+                    <?php } ?>
                 </div>
 
                 <form method="POST" action="profile.php">

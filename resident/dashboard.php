@@ -16,23 +16,13 @@ if (!isset($_SESSION["user_id"])) {
 
     <div class="container my-5">
         <div class="row mb-4">
-            <div class="col d-flex justify-content-between align-items-center">
+            <div class="col">
                 <div class="h3">Welcome, <?php echo htmlspecialchars($_SESSION["fullname"]) ?>!</div>
-                <a href="../auth/logout.php" class="btn btn-outline-danger btn-sm">Logout</a>
             </div>
         </div>
 
         <div class="row g-4">
-            <div class="col-md-6 col-lg-3">
-                <a href="profile.php" class="text-decoration-none text-dark">
-                    <div class="shadow rounded p-4 text-center h-100">
-                        <i class="fa fa-user fa-3x mb-3"></i>
-                        <div class="h5">Profile</div>
-                        <div class="small text-muted">View and edit your info</div>
-                    </div>
-                </a>
-            </div>
-            <div class="col-md-6 col-lg-3">
+            <div class="col-md-4">
                 <a href="stub.php" class="text-decoration-none text-dark">
                     <div class="shadow rounded p-4 text-center h-100">
                         <i class="fa fa-ticket fa-3x mb-3"></i>
@@ -41,7 +31,7 @@ if (!isset($_SESSION["user_id"])) {
                     </div>
                 </a>
             </div>
-            <div class="col-md-6 col-lg-3">
+            <div class="col-md-4">
                 <a href="announcement.php" class="text-decoration-none text-dark">
                     <div class="shadow rounded p-4 text-center h-100">
                         <i class="fa fa-bullhorn fa-3x mb-3"></i>
@@ -50,7 +40,7 @@ if (!isset($_SESSION["user_id"])) {
                     </div>
                 </a>
             </div>
-            <div class="col-md-6 col-lg-3">
+            <div class="col-md-4">
                 <a href="feedback.php" class="text-decoration-none text-dark">
                     <div class="shadow rounded p-4 text-center h-100">
                         <i class="fa fa-comments fa-3x mb-3"></i>
