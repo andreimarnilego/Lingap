@@ -15,6 +15,7 @@ $base = "/3.1%20FINALS/Lingap/";
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet"
     integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
   <link rel="stylesheet" href="<?php echo $path ?>assets/topnav.css">
+  <link rel="stylesheet" href="<?php echo $path ?>assets/auth.css">
   <link rel="stylesheet" href="<?php echo $path ?>assets/style.css">
   <?php if (isset($css)) { ?>
     <link rel="stylesheet" href="<?php echo $path . $css ?>"><?php } ?>

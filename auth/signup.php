@@ -1,5 +1,6 @@
 <?php
 include("../shared/db.php");
+
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
   $fullname = $_POST["fullname"];
   $address = $_POST["address"];
@@ -30,15 +31,15 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
   }
 }
 ?>
-
 <!doctype html>
 <html lang="en">
 
-<?php $pageName = "Sign Up" ?>
+<?php $pageName = "Sign Up";
+$path = "../";
+$css = "assets/auth.css"; ?>
 <?php include("../shared/head.php") ?>
 
 <body>
-  <?php include("../shared/topnav.php") ?>
   <?php include("../shared/signup-form.php") ?>
   <?php include("../shared/scripts.php") ?>
 </body>
