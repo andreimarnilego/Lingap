@@ -18,18 +18,20 @@
       <h1>Login</h1>
       <div class="auth-subtitle">Enter your email and password to continue.</div>
 
-      <?php if(isset($error)) { ?>
-      <div class="auth-alert"><i class="fa fa-exclamation-circle"></i> <?php echo $error ?></div>
+      <?php if (isset($error)) { ?>
+        <div class="auth-alert"><i class="fa fa-exclamation-circle"></i> <?php echo $error ?></div>
       <?php } ?>
 
-      <form method="POST" action="login.php">
+      <form method="POST" action="login.php" novalidate>
         <div class="mb-3">
           <label class="form-label">Email</label>
-          <input type="email" name="email" class="form-control" required>
+          <input type="email" name="email" class="form-control <?php echo invalid("email") ?>" value="<?php echo old("email") ?>" placeholder="name@example.com">
+          <?php feedback("email") ?>
         </div>
         <div class="mb-3">
           <label class="form-label">Password</label>
-          <input type="password" name="password" class="form-control" required>
+          <input type="password" name="password" class="form-control <?php echo invalid("password") ?>">
+          <?php feedback("password") ?>
         </div>
         <button type="submit" class="btn-auth">Login</button>
       </form>

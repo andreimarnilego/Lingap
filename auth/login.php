@@ -2,26 +2,58 @@
 session_start();
 include("../shared/db.php");
 
-if ($_SERVER["REQUEST_METHOD"] == "POST") {
-  $result = pg_query_params($conn, "SELECT * FROM users WHERE email = $1", array(strtolower(trim($_POST["email"]))));
-  $user = pg_fetch_assoc($result);
+function old($key)
+{
+  return isset($_POST[$key]) ? htmlspecialchars($_POST[$key]) : "";
+}
+function invalid($key)
+{
+  global $errors;
+  return isset($errors[$key]) ? "is-invalid" : "";
+}
+function feedback($key)
+{
+  global $errors;
+  if (isset($errors[$key])) {
+    echo '<div class="invalid-feedback d-block">' . $errors[$key] . '</div>';
+  }
+}
 
-  if ($user && password_verify($_POST["password"], $user["password"])) {
-    if ($user["status"] == "pending") {
-      $error = "Your account is still waiting for admin verification.";
-    } else {
-      $_SESSION["user_id"] = $user["id"];
-      $_SESSION["fullname"] = $user["fullname"];
-      $_SESSION["profile_pic"] = $user["profile_pic"];
-      if ($user["status"] == "denied") {
-        header("Location: revise.php");
+$errors = array();
+
+if ($_SERVER["REQUEST_METHOD"] == "POST") {
+  $email = strtolower(trim($_POST["email"]));
+  $password = $_POST["password"];
+
+  if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    $errors["email"] = "Enter a valid email address.";
+  }
+  if ($password == "") {
+    $errors["password"] = "Enter your password.";
+  }
+
+  if (empty($errors)) {
+    $result = pg_query_params($conn, "SELECT * FROM users WHERE email = $1", array($email));
+    $user = pg_fetch_assoc($result);
+
+    if ($user && password_verify($password, $user["password"])) {
+      if ($user["status"] == "pending") {
+        $error = "Your account is still waiting for admin verification.";
       } else {
-        header("Location: ../resident/dashboard.php");
+        session_regenerate_id(true);
+        $_SESSION["user_id"] = $user["id"];
+        $_SESSION["fullname"] = $user["fullname"];
+        $_SESSION["profile_pic"] = $user["profile_pic"];
+        if ($user["status"] == "denied") {
+          header("Location: revise.php");
+        } else {
+          header("Location: ../resident/dashboard.php");
+        }
+        exit;
       }
-      exit;
+    } else {
+      $errors["password"] = "Incorrect email or password.";
     }
-  } else {
-    $error = "Wrong email or password.";
   }
 }
 ?>
