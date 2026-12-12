@@ -20,7 +20,7 @@ $result = pg_query_params(
 
 <?php $pageName = "Stub Distribution";
 $path = "../";
-$css = "assets/stub.css"; ?>
+$css = "assets/css/stub.css"; ?>
 <?php include("../shared/head.php") ?>
 
 <body>

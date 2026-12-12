@@ -28,7 +28,7 @@ $result = pg_query_params(
 
 <?php $pageName = "Emergency Help";
 $path = "../";
-$css = "assets/emergency.css"; ?>
+$css = "assets/css/emergency.css"; ?>
 <?php include("../shared/head.php") ?>
 
 <body>

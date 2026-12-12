@@ -3,7 +3,7 @@ session_start();
 include("../shared/db.php");
 
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
-  $result = pg_query_params($conn, "SELECT * FROM users WHERE email = $1", array($_POST["email"]));
+  $result = pg_query_params($conn, "SELECT * FROM users WHERE email = $1", array(strtolower(trim($_POST["email"]))));
   $user = pg_fetch_assoc($result);
 
   if ($user && password_verify($_POST["password"], $user["password"])) {

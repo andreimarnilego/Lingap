@@ -13,7 +13,7 @@ $result = pg_query($conn, "SELECT * FROM announcements ORDER BY created_at DESC"
 
 <?php $pageName = "Announcements";
 $path = "../";
-$css = "assets/announcement.css"; ?>
+$css = "assets/css/announcement.css"; ?>
 <?php include("../shared/head.php") ?>
 
 <body>

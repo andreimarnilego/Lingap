@@ -325,3 +325,75 @@ body {
     color: var(--text-muted);
     font-size: 0.72rem;
 }
+
+.auth-main .form-control.is-invalid,
+.auth-main .form-control.is-invalid:focus {
+    background-image: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(255, 122, 26, 0.15);
+}
+
+.auth-main .invalid-feedback {
+    color: #B84F00;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.auth-group-title {
+    margin-top: 22px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+    color: var(--secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+}
+
+.auth-main .input-group-text {
+    background: var(--navy-soft);
+    border: 1px solid var(--border);
+    color: var(--secondary);
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.auth-main .pw-toggle {
+    cursor: pointer;
+}
+
+.pw-rules {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pw-rules li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+
+    color: var(--text-muted);
+    font-size: 0.76rem;
+    transition: color 0.2s ease;
+}
+
+.pw-rules li.met {
+    color: var(--secondary);
+    font-weight: 600;
+}
+
+.pw-rules li.met i {
+    color: var(--accent);
+}
+
+.auth-hint.ok {
+    color: var(--secondary);
+    font-weight: 600;
+}
+
+.auth-hint.bad {
+    color: #B84F00;
+    font-weight: 600;
+}

@@ -54,7 +54,7 @@ $reqs = pg_query_params(
 
 <?php $pageName = "Dashboard";
 $path = "../";
-$css = "assets/dashboard.css"; ?>
+$css = "assets/css/dashboard.css"; ?>
 <?php include("../shared/head.php") ?>
 
 <body>

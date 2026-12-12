@@ -27,7 +27,7 @@ $result = pg_query_params(
 
 <?php $pageName = "Feedback";
 $path = "../";
-$css = "assets/feedback.css"; ?>
+$css = "assets/css/feedback.css"; ?>
 <?php include("../shared/head.php") ?>
 
 <body>
