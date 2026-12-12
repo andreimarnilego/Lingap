@@ -1,7 +1,9 @@
+<?php session_start(); ?>
 <!doctype html>
 <html lang="en">
 
-<?php $pageName = "Home" ?>
+<?php $pageName = "Home";
+$path = ""; ?>
 <?php include("shared/head.php") ?>
 
 <body>
