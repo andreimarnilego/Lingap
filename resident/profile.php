@@ -18,7 +18,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     if ($_FILES["profile_pic"]["name"] != "") {
         $ext = strtolower(pathinfo($_FILES["profile_pic"]["name"], PATHINFO_EXTENSION));
         if (in_array($ext, array("jpg", "jpeg", "png"))) {
-            $pic = "uploads/profiles/" . uniqid() . "." . $ext;
+            $pic = "auth/uploads/profiles/" . uniqid() . "." . $ext;
             if(!is_dir("../uploads/profiles")) { mkdir("../uploads/profiles", 0777, true); }
             move_uploaded_file($_FILES["profile_pic"]["tmp_name"], "../" . $pic);
             pg_query_params($conn, "UPDATE users SET profile_pic = $1 WHERE id = $2", array($pic, $_SESSION["user_id"]));
