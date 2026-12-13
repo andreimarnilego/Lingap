@@ -16,7 +16,7 @@
         <a href="<?php echo $path ?>auth/logout.php" class="btn-topnav">Log out</a>
       <?php } else { ?>
         <a href="<?php echo $path ?>auth/login.php" class="btn-topnav">Sign in</a>
-        <a href="#" class="btn-topnav-solid">Donate</a>
+        <a href="<?php echo $path ?>donate.php" class="btn-topnav-solid">Donate</a>
       <?php } ?>
     </div>
 

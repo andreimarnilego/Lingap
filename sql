@@ -76,3 +76,32 @@ CREATE TABLE emergency_requests (
   admin_note TEXT,
   created_at TIMESTAMP DEFAULT NOW()
 );
+
+/* DONATE TABLE QUERIES */
+
+CREATE TABLE donations (
+  id SERIAL PRIMARY KEY,
+  donor_name VARCHAR(100) NOT NULL,
+  donor_type VARCHAR(20) NOT NULL,
+  organization VARCHAR(150),
+  email VARCHAR(100) NOT NULL,
+  phone VARCHAR(20) NOT NULL,
+  note TEXT,
+  method VARCHAR(20) NOT NULL,
+  dropoff_location VARCHAR(150),
+  pickup_address VARCHAR(255),
+  preferred_date DATE NOT NULL,
+  preferred_time VARCHAR(20) NOT NULL,
+  status VARCHAR(20) DEFAULT 'pending',
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE donation_items (
+  id SERIAL PRIMARY KEY,
+  donation_id INT REFERENCES donations(id) ON DELETE CASCADE,
+  category VARCHAR(30) NOT NULL,
+  sub_categories VARCHAR(255),
+  quantity INT NOT NULL,
+  unit VARCHAR(20) NOT NULL,
+  details TEXT
+);
