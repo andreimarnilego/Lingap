@@ -1,7 +1,7 @@
 ALTER TABLE users
-ADD COLUMN IF NOT EXISTS profile_pic varchar(255),
-ADD COLUMN IF NOT EXISTS role       varchar(20) NOT NULL DEFAULT 'resident',
-ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+  ADD COLUMN IF NOT EXISTS profile_pic varchar(255),
+  ADD COLUMN IF NOT EXISTS role       varchar(20) NOT NULL DEFAULT 'resident',
+  ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 
 DO $$
 BEGIN
@@ -97,10 +97,14 @@ CREATE INDEX IF NOT EXISTS idx_req_type            ON aid_requests (type_id);
 CREATE INDEX IF NOT EXISTS idx_req_event           ON aid_requests (event_id);
 ANALYZE;
 
+-- Proof (screenshot before/after creating idx_req_user):
+--   EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM aid_requests WHERE user_id = 100;
+
 -- ---------------------------------------------------------------------
 -- 3. FUNCTIONS (data retrieval)
 -- ---------------------------------------------------------------------
 
+-- Login lookup (the PHP app verifies the password hash with password_verify)
 DROP FUNCTION IF EXISTS fn_get_user_for_login(text);
 CREATE OR REPLACE FUNCTION fn_get_user_for_login(p_email text)
 RETURNS TABLE (id int, fullname text, password text, role text, status text,
@@ -147,11 +151,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
 $$;
 
 -- Admin: search / filter / sort across ALL requests (dynamic SQL so the
+-- ORDER BY can use the indexes even with 1,000,000+ rows)
 CREATE OR REPLACE FUNCTION fn_search_requests(
     p_search text DEFAULT NULL, p_status text DEFAULT NULL,
     p_type_id int DEFAULT NULL, p_event_id int DEFAULT NULL,
     p_from date DEFAULT NULL,   p_to date DEFAULT NULL,
-    p_sort_by text DEFAULT 'date',      
+    p_sort_by text DEFAULT 'date',      -- date | status | type | name
     p_sort_dir text DEFAULT 'DESC',
     p_limit int DEFAULT 20, p_offset int DEFAULT 0)
 RETURNS TABLE (request_id bigint, user_id int, resident_name text, address text,
@@ -161,7 +166,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_sort text := CASE lower(p_sort_by) WHEN 'status' THEN 'cr.status'
                         WHEN 'type' THEN 't.type_name' WHEN 'name' THEN 'u.fullname'
-                        ELSE 'cr.requested_at' END;           
+                        ELSE 'cr.requested_at' END;           -- whitelist
     v_dir  text := CASE WHEN upper(p_sort_dir) = 'ASC' THEN 'ASC' ELSE 'DESC' END;
 BEGIN
     RETURN QUERY EXECUTE format($q$
@@ -222,7 +227,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     GROUP BY t.type_name, cr.status ORDER BY t.type_name, cr.status;
 $$;
 
--- 4. STORED PROCEDURES 
+-- ---------------------------------------------------------------------
+-- 4. STORED PROCEDURES (C_UD). Do not COMMIT inside: the caller's
+--    transaction keeps each CALL atomic.
+-- ---------------------------------------------------------------------
 CREATE OR REPLACE PROCEDURE sp_register_user(
     IN p_fullname text, IN p_email text, IN p_password_hash text, IN p_address text,
     IN p_phone text, IN p_id_photo text, INOUT p_user_id int)
@@ -336,7 +344,9 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'Relief type % not found', p_type_id; END IF;
 END $$;
 
+-- ---------------------------------------------------------------------
 -- 6. TRIGGERS
+-- ---------------------------------------------------------------------
 
 -- 6a. Audit log (password hashes are stripped from the logged JSON)
 CREATE OR REPLACE FUNCTION trg_fn_audit() RETURNS trigger
@@ -509,12 +519,12 @@ REVOKE EXECUTE ON FUNCTION fn_admin_stats() FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION fn_admin_stats() TO role_admin;
 
 -- =====================================================================
--- DONATIONS patch for Lingap  (run once on the same database as lingap_db.sql)
+-- DONATIONS patch for Lingap (table is named relief_donations so it cannot clash with an existing 'donations' table)  (run once on the same database as lingap_db.sql)
 -- Adds: donations table, trigger that raises relief stock, retrieval
 -- functions, a create procedure, and admin-only grants.
 -- =====================================================================
 
-CREATE TABLE IF NOT EXISTS donations (
+CREATE TABLE IF NOT EXISTS relief_donations (
     donation_id bigserial PRIMARY KEY,
     donor_name  varchar(100) NOT NULL,
     type_id     int NOT NULL REFERENCES relief_types(type_id),
@@ -524,8 +534,8 @@ CREATE TABLE IF NOT EXISTS donations (
     received_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_donations_date ON donations (received_at DESC);
-CREATE INDEX IF NOT EXISTS idx_donations_type ON donations (type_id);
+CREATE INDEX IF NOT EXISTS idx_relief_donations_date ON relief_donations (received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_relief_donations_type ON relief_donations (type_id);
 
 -- Trigger: every donation automatically increases the relief inventory
 CREATE OR REPLACE FUNCTION trg_fn_donation_stock() RETURNS trigger
@@ -540,12 +550,12 @@ BEGIN
     RETURN NEW;
 END $$;
 
-DROP TRIGGER IF EXISTS trg_donation_stock ON donations;
-CREATE TRIGGER trg_donation_stock AFTER INSERT ON donations
+DROP TRIGGER IF EXISTS trg_donation_stock ON relief_donations;
+CREATE TRIGGER trg_donation_stock AFTER INSERT ON relief_donations
     FOR EACH ROW EXECUTE FUNCTION trg_fn_donation_stock();
 
-DROP TRIGGER IF EXISTS trg_audit_donations ON donations;
-CREATE TRIGGER trg_audit_donations AFTER INSERT OR UPDATE OR DELETE ON donations
+DROP TRIGGER IF EXISTS trg_audit_donations ON relief_donations;
+CREATE TRIGGER trg_audit_donations AFTER INSERT OR UPDATE OR DELETE ON relief_donations
     FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('donation_id');
 
 -- Procedure: record a donation (validation + friendly errors)
@@ -558,7 +568,7 @@ BEGIN
     IF p_qty IS NULL OR p_qty < 1 OR p_qty > 100000 THEN
         RAISE EXCEPTION 'Quantity must be between 1 and 100,000';
     END IF;
-    INSERT INTO donations (donor_name, type_id, quantity, notes, received_by)
+    INSERT INTO relief_donations (donor_name, type_id, quantity, notes, received_by)
     VALUES (trim(p_donor), p_type_id, p_qty, left(trim(p_notes),255), p_admin_id)
     RETURNING donation_id INTO p_donation_id;
 EXCEPTION
@@ -575,7 +585,7 @@ RETURNS TABLE (donation_id bigint, donor_name text, type_name text, unit text,
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     SELECT d.donation_id, d.donor_name::text, t.type_name::text, t.unit::text,
            d.quantity, d.notes::text, u.fullname::text, d.received_at
-    FROM donations d
+    FROM relief_donations d
     JOIN relief_types t ON t.type_id = d.type_id
     LEFT JOIN users u   ON u.id = d.received_by
     WHERE (p_search  IS NULL OR d.donor_name ILIKE '%' || p_search || '%')
@@ -592,7 +602,7 @@ RETURNS TABLE (type_name text, unit text, donations bigint, total_quantity bigin
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     SELECT t.type_name::text, t.unit::text, count(d.donation_id), coalesce(sum(d.quantity),0)::bigint
     FROM relief_types t
-    LEFT JOIN donations d ON d.type_id = t.type_id
+    LEFT JOIN relief_donations d ON d.type_id = t.type_id
          AND d.received_at >= p_from AND d.received_at < p_to + 1
     GROUP BY t.type_id, t.type_name, t.unit
     ORDER BY t.type_name;
