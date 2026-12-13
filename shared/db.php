@@ -5,7 +5,7 @@ $cfg = require __DIR__ . '/config.local.php';
 
 const DB_HOST = 'localhost';
 const DB_PORT = '5432';
-const DB_NAME = 'lingap_db';
+define('DB_NAME', $cfg['db_name'] ?? 'lingap_db');
 
 define('DB_USERS', [
     'guest'    => ['app_guest',    $cfg['app_guest']],
@@ -46,5 +46,5 @@ function require_login(string $role = 'resident'): array {
     return $_SESSION['user'];
 }
 
-$conn = pg_connect("host=localhost port=5432 dbname=lingap_db user=postgres password=" . $cfg['postgres']);
+$conn = pg_connect("host=localhost port=5432 dbname=" . DB_NAME . " user=postgres password=" . $cfg['postgres']);
 if (!$conn) die("Connection failed.");
