@@ -1,21 +1,18 @@
 <?php
 include("../shared/admin-guard.php");
 
-// ---- data (all through admin-role functions, no direct table access) ----
 $stats = ["residents" => 0, "pending_accounts" => 0, "pending_requests" => 0, "stock_units" => 0];
 $rows = q('admin', "SELECT * FROM fn_admin_stats()");
 if ($rows === false) {
-  $dbError = db_error();
+$dbError = db_error();
 } elseif (!empty($rows)) {
-  $stats = $rows[0];
+$stats = $rows[0];
 }
 
-// oldest pending accounts first = the ones that have waited longest
 $pendingUsers = q('admin', "SELECT * FROM fn_search_users(NULL::text, 'pending', 'date', 'ASC', 4, 0)") ?: [];
 
-// latest aid requests, any status
 $latest = q(
-  'admin',
+'admin',
   "SELECT * FROM fn_search_requests(NULL::text, NULL::text, NULL::int, NULL::int,
                                     NULL::date, NULL::date, 'date', 'DESC', 5, 0)"
 ) ?: [];
@@ -26,12 +23,12 @@ $profilePic = $_SESSION["profile_pic"] ?? "";
 
 function badge_class($status)
 {
-  switch ($status) {
-    case "Approved":    return "status-progress";
-    case "Distributed": return "status-complete";
-    case "Denied":      return "status-denied";
-    default:            return "status-pending";
-  }
+switch ($status) {
+case "Approved":    return "status-progress";
+case "Distributed": return "status-complete";
+case "Denied":      return "status-denied";
+default:            return "status-pending";
+}
 }
 ?>
 <!doctype html>
@@ -44,7 +41,6 @@ $css = "/assets/dashboard.css"; ?>
 
 <link rel="stylesheet" href="../assets/css/dashboard.css">
 <style>
-/* only extra rule: the resident css has no "denied" badge */
 .status-denied {
 background: rgba(180, 30, 30, 0.12);
 color: #A12020;
@@ -68,8 +64,6 @@ color: #A12020;
 </div>
 
 <div class="dash">
-
-    <!-- needs attention: accounts waiting for approval -->
     <section class="dash-card area-big">
     <div class="section-heading">
         <div class="section-icon"><i class="fa-solid fa-user-clock"></i></div>
@@ -97,7 +91,6 @@ color: #A12020;
     </a>
     </section>
 
-    <!-- admin profile -->
     <section class="dash-card area-profile">
     <div class="profile-content">
         <?php if ($profilePic): ?>
@@ -121,7 +114,6 @@ color: #A12020;
     </div>
     </section>
 
-    <!-- metric cards -->
     <a href="users.php" class="dash-card small-card area-s1">
     <div class="metric-top"><span>Residents</span>
         <span class="metric-icon"><i class="fa-solid fa-users"></i></span></div>
@@ -150,7 +142,6 @@ color: #A12020;
     <div class="metric-description">Units in stock</div>
     </a>
 
-    <!-- quick actions -->
     <section class="dash-card area-emerg">
     <div class="section-heading emergency-heading">
         <div class="section-icon"><i class="fa-solid fa-bolt"></i></div>
@@ -170,7 +161,6 @@ color: #A12020;
         <i class="fa-solid fa-chart-column"></i> Reports</a>
     </section>
 
-    <!-- latest requests -->
     <section class="dash-card area-reqs">
     <div class="section-heading">
         <div class="section-icon"><i class="fa-solid fa-clipboard-list"></i></div>
