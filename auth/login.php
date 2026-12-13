@@ -72,6 +72,17 @@ $css = "assets/auth.css"; ?>
 <body>
   <?php include("../shared/login-form.php") ?>
   <?php include("../shared/scripts.php") ?>
+  <script>
+  document.querySelector(".pw-toggle").addEventListener("click", function () {
+    var password = document.getElementById("password");
+    var show = password.type === "password";
+
+    password.type = show ? "text" : "password";
+    this.querySelector("i").className = show ? "fa fa-eye-slash" : "fa fa-eye";
+    this.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    this.setAttribute("aria-pressed", show);
+  });
+</script>
 </body>
 
 </html>
