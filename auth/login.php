@@ -33,8 +33,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
   }
 
   if (empty($errors)) {
-    $result = pg_query_params($conn, "SELECT * FROM users WHERE email = $1", array($email));
-    $user = pg_fetch_assoc($result);
+    $rows = q('guest', "SELECT * FROM fn_get_user_for_login($1::text)", array($email)) ?: array();
+    $user = $rows[0] ?? null;
 
     if ($user && password_verify($password, $user["password"])) {
       if ($user["status"] == "pending") {
@@ -44,7 +44,11 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         $_SESSION["user_id"] = $user["id"];
         $_SESSION["fullname"] = $user["fullname"];
         $_SESSION["profile_pic"] = $user["profile_pic"];
-        if ($user["status"] == "denied") {
+        $_SESSION["role"] = $user["role"];
+
+        if ($user["role"] == "admin") {
+          header("Location: ../admin/dashboard.php");
+        } elseif ($user["status"] == "denied") {
           header("Location: revise.php");
         } else {
           header("Location: ../resident/dashboard.php");
