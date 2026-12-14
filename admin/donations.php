@@ -1,6 +1,5 @@
 <?php
 include("../shared/admin-guard.php");
-
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 csrf_check();
 $rows = q(
@@ -54,6 +53,8 @@ $css = "assets/css/dashboard.css"; ?>
 <div class="container admin-page">
 <?php $active = "donations";
 include("../shared/admin-bar.php"); ?>
+<?php $tab = "records";
+include("../shared/donation-tabs.php"); ?>
 
 <?php if ($listError): ?>
     <div class="alert alert-warning">
@@ -119,7 +120,6 @@ include("../shared/admin-bar.php"); ?>
         <?php endforeach; ?>
     </section>
     </div>
-
 
     <div class="col-lg-8">
     <section class="dash-card area-reqs">

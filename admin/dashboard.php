@@ -38,7 +38,7 @@ default:            return "status-pending";
 $path = "../";
 $css = "/assets/dashboard.css"; ?>
 <?php include("../shared/head.php") ?>
-
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <link rel="stylesheet" href="../assets/css/dashboard.css">
 <style>
 .status-denied {

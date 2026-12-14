@@ -1,14 +1,17 @@
 <?php
 $active = $active ?? "";
 $adminLinks = [
-"dashboard" => ["dashboard.php", "Dashboard",        "fa-gauge"],
-"users"     => ["users.php",     "Residents",        "fa-users"],
-"requests"  => ["requests.php",  "Relief operation", "fa-clipboard-list"],
-"donations" => ["donations.php", "Donations",        "fa-boxes-stacked"],
-"reports"   => ["reports.php",   "Reports",          "fa-chart-column"],
+"dashboard"     => ["dashboard.php",     "Dashboard",        "fa-gauge"],
+"users"         => ["users.php",         "Residents",        "fa-users"],
+"distributions" => ["distributions.php", "Relief operation", "fa-people-carry-box"],
+"requests"      => ["requests.php",      "Aid requests",     "fa-clipboard-list"],
+"announcements" => ["announcements.php", "Announcements",    "fa-bullhorn"],
+"donations"     => ["donations.php",     "Donations",        "fa-boxes-stacked"],
+"reports"       => ["reports.php",       "Reports",          "fa-chart-column"],
 ];
 ?>
 <nav class="admin-bar">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <?php foreach ($adminLinks as $key => [$href, $label, $icon]): ?>
 <a href="<?= $href ?>" class="<?= $key === $active ? "active" : "" ?>">
     <i class="fa-solid <?= $icon ?>"></i> <?= $label ?>

@@ -1,5 +1,6 @@
 <?php
 if (session_status() === PHP_SESSION_NONE) session_start();
+date_default_timezone_set("Asia/Manila");   
 require_once __DIR__ . "/db.php";
 
 if (empty($_SESSION["user_id"]) || ($_SESSION["role"] ?? "") !== "admin") {
@@ -63,7 +64,7 @@ return http_build_query($p);
 }
 function clean_qs(string $qs): string
 {
-return preg_replace('/[^A-Za-z0-9=&%_.+\-]/', "", $qs);   
+return preg_replace('/[^A-Za-z0-9=&%_.+\-]/', "", $qs);  
 }
 function sort_link(string $label, string $key, string $curSort, string $curDir): string
 {
@@ -82,12 +83,12 @@ $next = $hasNext
 $mid = "Page " . $page . ($pages ? " of " . $pages : "");
 return '<div class="pager">' . $prev . "<span>" . $mid . "</span>" . $next . "</div>";
 }
-
 function status_badge(string $s): string
 {
 $map = [
 "pending" => "status-pending", "approved" => "status-progress",
 "distributed" => "status-complete", "denied" => "status-denied",
+"accepted" => "status-progress", "received" => "status-complete", "declined" => "status-denied",
 ];
 $c = $map[strtolower($s)] ?? "status-pending";
 return '<span class="status-badge ' . $c . '">' . h(ucfirst($s)) . "</span>";
