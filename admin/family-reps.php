@@ -205,8 +205,8 @@ include("../shared/admin-bar.php"); ?>
             <tbody>
             <?php foreach ($rows as $r): ?>
                 <tr>
-                <td><strong><?= h($r["fullname"]) ?></strong><span class="sub"><?= h($r["phone"]) ?></span></td>
-                <td><?= h($r["address"]) ?></td>
+                <td><strong><?= h(ucwords($r["fullname"])) ?></strong><span class="sub"><?= h($r["phone"]) ?></span></td>
+                <td><?= h(ucwords($r["address"])) ?></td>
                 <td><?= $r["stub_code"] ? "<strong>" . h($r["stub_code"]) . "</strong>" : "&mdash;" ?></td>
                 <td>
                     <?= stub_badge($r) ?>

@@ -128,6 +128,7 @@ include("../shared/admin-bar.php"); ?>
             <h5>Distributions</h5>
             <p>Open one to generate and send stubs</p>
         </div>
+        <a href="reports.php#relief-operation-log" class="btn-mini btn-mini-no text-decoration-none ms-auto">Operation log report</a>
         </div>
 
         <?php if (empty($list)): ?>

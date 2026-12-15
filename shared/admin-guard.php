@@ -88,6 +88,7 @@ function status_badge(string $s): string
 $map = [
 "pending" => "status-pending", "approved" => "status-progress",
 "distributed" => "status-complete", "denied" => "status-denied",
+"in progress" => "status-progress", "resolved" => "status-complete",
 "accepted" => "status-progress", "received" => "status-complete", "declined" => "status-denied",
 ];
 $c = $map[strtolower($s)] ?? "status-pending";

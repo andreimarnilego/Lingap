@@ -13,8 +13,8 @@ $pendingUsers = q('admin', "SELECT * FROM fn_search_users(NULL::text, 'pending',
 
 $latest = q(
 'admin',
-  "SELECT * FROM fn_search_requests(NULL::text, NULL::text, NULL::int, NULL::int,
-                                    NULL::date, NULL::date, 'date', 'DESC', 5, 0)"
+  "SELECT * FROM fn_admin_emergency_requests(NULL::text, NULL::text, NULL::text, NULL::date, NULL::date,
+                                             'date', 'DESC', 5, 0)"
 ) ?: [];
 
 $fullname  = $_SESSION["fullname"] ?? "Admin";
@@ -24,9 +24,8 @@ $profilePic = $_SESSION["profile_pic"] ?? "";
 function badge_class($status)
 {
 switch ($status) {
-case "Approved":    return "status-progress";
-case "Distributed": return "status-complete";
-case "Denied":      return "status-denied";
+case "in progress": return "status-progress";
+case "resolved":    return "status-complete";
 default:            return "status-pending";
 }
 }
@@ -58,7 +57,7 @@ color: #A12020;
     <div>
     <p class="welcome-label">ADMIN CONSOLE</p>
     <h1>Welcome, <?= h($firstName) ?></h1>
-    <p>Manage residents, relief requests and inventory for Brgy. San Roque.</p>
+    <p>Manage residents, emergency assistance requests and relief inventory for Brgy. San Roque.</p>
     </div>
     <div class="welcome-icon"><i class="fa-solid fa-user-shield"></i></div>
 </div>
@@ -86,7 +85,7 @@ color: #A12020;
         <?php endforeach; ?>
     <?php endif; ?>
 
-    <a href="users.php?status=pending" class="dashboard-link">
+    <a href="users.php?view=accounts&status=pending" class="dashboard-link">
         Review all accounts <i class="fa-solid fa-arrow-right"></i>
     </a>
     </section>
@@ -121,18 +120,18 @@ color: #A12020;
     <div class="metric-description">Approved accounts</div>
     </a>
 
-    <a href="users.php?status=pending" class="dash-card small-card area-s2">
+    <a href="users.php?view=accounts&status=pending" class="dash-card small-card area-s2">
     <div class="metric-top"><span>Pending accounts</span>
         <span class="metric-icon"><i class="fa-solid fa-user-clock"></i></span></div>
     <div class="metric-value"><?= number_format((int)$stats["pending_accounts"]) ?></div>
     <div class="metric-description">Waiting for approval</div>
     </a>
 
-    <a href="requests.php?status=Pending" class="dash-card small-card area-s3">
+    <a href="requests.php?status=pending" class="dash-card small-card area-s3">
     <div class="metric-top"><span>Pending requests</span>
         <span class="metric-icon"><i class="fa-solid fa-hand-holding-heart"></i></span></div>
     <div class="metric-value"><?= number_format((int)$stats["pending_requests"]) ?></div>
-    <div class="metric-description">Aid requests to process</div>
+    <div class="metric-description">Emergency requests awaiting review</div>
     </a>
 
     <a href="donations.php" class="dash-card small-card area-s4">
@@ -153,10 +152,16 @@ color: #A12020;
 
     <a href="users.php" class="btn-request d-block text-center text-decoration-none mb-2">
         <i class="fa-solid fa-users"></i> Residents</a>
-    <a href="requests.php" class="btn-request d-block text-center text-decoration-none mb-2">
+    <a href="distributions.php" class="btn-request d-block text-center text-decoration-none mb-2">
         <i class="fa-solid fa-clipboard-list"></i> Relief operation</a>
+    <a href="announcements.php" class="btn-request d-block text-center text-decoration-none mb-2">
+        <i class="fa-solid fa-bullhorn"></i> Announcements</a>
+    <a href="requests.php" class="btn-request d-block text-center text-decoration-none mb-2">
+        <i class="fa-solid fa-clipboard-list"></i> Emergency Requests</a>
     <a href="donations.php" class="btn-request d-block text-center text-decoration-none mb-2">
         <i class="fa-solid fa-boxes-stacked"></i> Donations &amp; inventory</a>
+    <a href="feedback.php" class="btn-request d-block text-center text-decoration-none mb-2">
+        <i class="fa-solid fa-comments"></i> Feedback</a>
     <a href="reports.php" class="btn-request d-block text-center text-decoration-none">
         <i class="fa-solid fa-chart-column"></i> Reports</a>
     </section>
@@ -165,27 +170,29 @@ color: #A12020;
     <div class="section-heading">
         <div class="section-icon"><i class="fa-solid fa-clipboard-list"></i></div>
         <div>
-        <h5>Latest aid requests</h5>
-        <p>Most recent requests from residents</p>
+        <h5>Latest emergency requests</h5>
+        <p>Most recent assistance requests from residents</p>
         </div>
     </div>
 
     <?php if (empty($latest)): ?>
-        <div class="empty-state">No aid requests yet.</div>
+        <div class="empty-state">No emergency requests yet.</div>
     <?php else: ?>
         <div class="requests-list">
         <?php foreach ($latest as $r): ?>
             <div class="req-item">
             <div class="request-copy">
-                <div class="request-title"><?= h($r["type_name"]) ?></div>
-                <span class="request-type"><?= h($r["event_name"]) ?></span>
+                <div class="request-title"><?= h($r["need_type"]) ?></div>
+                <span class="request-type"><?= h($r["urgency"]) ?> urgency</span>
                 <span class="request-description text-muted small">
-                <?= h($r["resident_name"]) ?> &middot; household of <?= (int)$r["household_size"] ?>
+                <?= h($r["resident_name"]) ?> &middot; <?= h($r["contact"]) ?>
                 </span>
+                <span class="request-description text-muted small"><?= h($r["location"]) ?></span>
+                <p class="small mb-0"><?= h(mb_strimwidth($r["description"], 0, 100, "...")) ?></p>
             </div>
             <div class="request-status">
-                <span class="status-badge <?= badge_class($r["status"]) ?>"><?= h($r["status"]) ?></span>
-                <small class="text-muted"><?= h(date("M j, Y", strtotime($r["requested_at"]))) ?></small>
+                <span class="status-badge <?= badge_class($r["status"]) ?>"><?= h(ucfirst($r["status"])) ?></span>
+                <small class="text-muted"><?= h(date("M j, Y", strtotime($r["created_at"]))) ?></small>
             </div>
             </div>
         <?php endforeach; ?>
@@ -194,7 +201,7 @@ color: #A12020;
 
     <div class="mt-3">
         <a href="requests.php" class="dashboard-link">
-        Open relief operation <i class="fa-solid fa-arrow-right"></i>
+        Open emergency help requests <i class="fa-solid fa-arrow-right"></i>
         </a>
     </div>
     </section>

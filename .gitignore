@@ -1,4 +1,5 @@
 shared/config.local.php
 vendor/
 shared/mail.php
+/ignore
 composer-setup.php

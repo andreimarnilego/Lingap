@@ -44,8 +44,11 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             $_SESSION["user_id"] = $user["id"];
             $_SESSION["fullname"] = $user["fullname"];
             $_SESSION["profile_pic"] = $user["profile_pic"];
+            $_SESSION["role"] = $user["role"];
             if ($user["status"] == "denied") {
                 header("Location: revise.php");
+            } else if ($user["role"] === "admin") {
+                header("Location: ../admin/dashboard.php");
             } else {
                 header("Location: ../resident/dashboard.php");
             }

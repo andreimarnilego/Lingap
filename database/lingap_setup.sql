@@ -133,6 +133,34 @@ CREATE TABLE IF NOT EXISTS aid_requests (
     deny_reason    varchar(100)
 );
 
+CREATE TABLE IF NOT EXISTS emergency_requests (
+    id          serial PRIMARY KEY,
+    user_id     int NOT NULL REFERENCES users(id),
+    need_type   varchar(50) NOT NULL,
+    urgency     varchar(20) NOT NULL,
+    description text NOT NULL,
+    location    varchar(255) NOT NULL,
+    contact     varchar(20) NOT NULL,
+    status      varchar(20) NOT NULL DEFAULT 'pending',
+    admin_note  text,
+    created_at  timestamp NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS feedback (
+    feedback_id bigserial PRIMARY KEY,
+    user_id     int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category    varchar(100) NOT NULL,
+    message     text NOT NULL,
+    reply       text,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE feedback ADD COLUMN IF NOT EXISTS feedback_id bigserial;
+ALTER TABLE feedback ADD COLUMN IF NOT EXISTS reply text;
+ALTER TABLE feedback ALTER COLUMN reply TYPE text USING reply::text;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_feedback_feedback_id ON feedback (feedback_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON feedback (created_at DESC, feedback_id DESC);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     audit_id   bigserial PRIMARY KEY,
     table_name text NOT NULL,
@@ -180,6 +208,7 @@ CREATE INDEX IF NOT EXISTS idx_req_status_date     ON aid_requests (status, requ
 CREATE INDEX IF NOT EXISTS idx_req_date            ON aid_requests (requested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_req_type            ON aid_requests (type_id);
 CREATE INDEX IF NOT EXISTS idx_req_event           ON aid_requests (event_id);
+CREATE INDEX IF NOT EXISTS idx_emergency_status_date ON emergency_requests (status, created_at DESC);
 ANALYZE;
 
 -- Proof (screenshot before/after creating idx_req_user):
@@ -273,6 +302,48 @@ BEGIN
     $q$, v_sort, v_dir)
     USING nullif(trim(p_search),''), p_status, p_type_id, p_event_id, p_from, p_to,
           least(greatest(p_limit,1),100), greatest(p_offset,0);
+END $$;
+
+-- Admin: emergency assistance requests submitted from resident/emergency.php
+CREATE OR REPLACE FUNCTION fn_admin_emergency_requests(
+    p_search text DEFAULT NULL, p_status text DEFAULT NULL, p_urgency text DEFAULT NULL,
+    p_from date DEFAULT NULL, p_to date DEFAULT NULL,
+    p_sort_by text DEFAULT 'date', p_sort_dir text DEFAULT 'DESC',
+    p_limit int DEFAULT 20, p_offset int DEFAULT 0)
+RETURNS TABLE (
+    request_id int, user_id int, resident_name text, need_type text, urgency text,
+    description text, location text, contact text, status text, admin_note text,
+    created_at timestamp, total_count bigint)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_sort text := CASE lower(p_sort_by)
+        WHEN 'status' THEN 'lower(er.status)'
+        WHEN 'urgency' THEN 'er.urgency'
+        WHEN 'resident' THEN 'u.fullname'
+        ELSE 'er.created_at'
+    END;
+    v_dir text := CASE WHEN upper(p_sort_dir) = 'ASC' THEN 'ASC' ELSE 'DESC' END;
+BEGIN
+    RETURN QUERY EXECUTE format($q$
+        SELECT er.id, er.user_id, u.fullname::text, er.need_type::text, er.urgency::text,
+               er.description::text, er.location::text, er.contact::text, er.status::text,
+               er.admin_note::text, er.created_at, count(*) OVER ()
+        FROM emergency_requests er
+        JOIN users u ON u.id = er.user_id
+        WHERE ($1 IS NULL OR u.fullname ILIKE '%%' || $1 || '%%'
+               OR er.need_type ILIKE '%%' || $1 || '%%'
+               OR er.description ILIKE '%%' || $1 || '%%'
+               OR er.location ILIKE '%%' || $1 || '%%'
+               OR er.contact ILIKE '%%' || $1 || '%%')
+          AND ($2 IS NULL OR lower(er.status) = lower($2))
+          AND ($3 IS NULL OR lower(er.urgency) = lower($3))
+          AND ($4 IS NULL OR er.created_at >= $4)
+          AND ($5 IS NULL OR er.created_at < $5 + 1)
+        ORDER BY %s %s, er.id DESC
+        LIMIT $6 OFFSET $7
+    $q$, v_sort, v_dir)
+    USING nullif(trim(p_search), ''), p_status, p_urgency, p_from, p_to,
+          least(greatest(p_limit, 1), 100), greatest(p_offset, 0);
 END $$;
 
 -- Admin: resident accounts (approval queue), with total count for paging
@@ -378,6 +449,38 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     GROUP BY t.type_name, cr.status ORDER BY t.type_name, cr.status;
 $$;
 
+CREATE OR REPLACE FUNCTION fn_emergency_request_report(p_from date, p_to date)
+RETURNS TABLE (need_type text, urgency text, status text, total_requests bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT er.need_type::text, er.urgency::text, lower(er.status)::text, count(*)
+    FROM emergency_requests er
+    WHERE er.created_at >= p_from AND er.created_at < p_to + 1
+    GROUP BY er.need_type, er.urgency, lower(er.status)
+    ORDER BY er.need_type, er.urgency, lower(er.status);
+$$;
+
+CREATE OR REPLACE FUNCTION fn_admin_feedback(
+    p_search text DEFAULT NULL, p_status text DEFAULT NULL,
+    p_limit int DEFAULT 20, p_offset int DEFAULT 0)
+RETURNS TABLE (
+    feedback_id bigint, user_id int, resident_name text, category text,
+    message text, reply text, created_at text, total_count bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT f.feedback_id::bigint, f.user_id, u.fullname::text, f.category::text,
+           f.message::text, f.reply::text, f.created_at::text, count(*) OVER ()
+    FROM feedback f
+    JOIN users u ON u.id = f.user_id
+    WHERE (p_search IS NULL
+           OR u.fullname ILIKE '%' || p_search || '%'
+           OR f.category ILIKE '%' || p_search || '%'
+           OR f.message ILIKE '%' || p_search || '%')
+      AND (p_status IS NULL
+           OR (p_status = 'pending' AND coalesce(trim(f.reply), '') = '')
+           OR (p_status = 'replied' AND coalesce(trim(f.reply), '') <> ''))
+    ORDER BY f.created_at DESC, f.feedback_id DESC
+    LIMIT least(greatest(p_limit, 1), 100) OFFSET greatest(p_offset, 0);
+$$;
+
 -- ---------------------------------------------------------------------
 -- 4. STORED PROCEDURES (C_UD). Do not COMMIT inside: the caller's
 --    transaction keeps each CALL atomic.
@@ -423,6 +526,23 @@ BEGIN
            deny_reason = CASE WHEN p_status = 'denied' THEN left(trim(p_deny_reason), 50) END
      WHERE id = p_user_id AND role IN ('resident', 'family_rep');
     IF NOT FOUND THEN RAISE EXCEPTION 'Resident account % not found', p_user_id; END IF;
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_reply_feedback(
+    IN p_feedback_id bigint, IN p_reply text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF coalesce(trim(p_reply), '') = '' THEN
+        RAISE EXCEPTION 'A reply is required';
+    END IF;
+    IF length(trim(p_reply)) > 2000 THEN
+        RAISE EXCEPTION 'Reply is too long (2000 characters max)';
+    END IF;
+
+    UPDATE feedback
+       SET reply = trim(p_reply)
+     WHERE feedback_id = p_feedback_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Feedback % not found', p_feedback_id; END IF;
 END $$;
 
 CREATE OR REPLACE PROCEDURE sp_update_user_role(IN p_user_id int, IN p_role text)
@@ -603,6 +723,40 @@ EXCEPTION
         RAISE EXCEPTION 'Status must be Pending, Approved, Distributed or Denied';
 END $$;
 
+CREATE OR REPLACE PROCEDURE sp_update_emergency_request(
+    IN p_request_id int, IN p_status text, IN p_admin_note text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_current_status text;
+    v_status text := lower(trim(coalesce(p_status, '')));
+BEGIN
+    IF v_status NOT IN ('pending', 'in progress', 'resolved') THEN
+        RAISE EXCEPTION 'Status must be Pending, In Progress or Resolved';
+    END IF;
+    IF length(trim(coalesce(p_admin_note, ''))) > 2000 THEN
+        RAISE EXCEPTION 'Barangay note is too long (2000 characters max)';
+    END IF;
+
+    SELECT lower(status) INTO v_current_status
+      FROM emergency_requests
+     WHERE id = p_request_id
+     FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Emergency request % not found', p_request_id; END IF;
+    IF v_current_status NOT IN ('pending', 'in progress', 'resolved') THEN
+        RAISE EXCEPTION 'Emergency request has an unsupported status';
+    END IF;
+    IF v_current_status = 'resolved' AND v_status <> 'resolved' THEN
+        RAISE EXCEPTION 'A resolved emergency request cannot be reopened';
+    END IF;
+    IF v_current_status = 'in progress' AND v_status = 'pending' THEN
+        RAISE EXCEPTION 'An in-progress emergency request cannot return to pending';
+    END IF;
+
+    UPDATE emergency_requests
+       SET status = v_status, admin_note = nullif(trim(p_admin_note), '')
+     WHERE id = p_request_id;
+END $$;
+
 CREATE OR REPLACE PROCEDURE sp_cancel_request(IN p_request_id bigint, IN p_user_id int)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
@@ -656,6 +810,9 @@ CREATE TRIGGER trg_audit_resident_directory AFTER INSERT OR UPDATE OR DELETE ON 
 DROP TRIGGER IF EXISTS trg_audit_requests ON aid_requests;
 CREATE TRIGGER trg_audit_requests  AFTER INSERT OR UPDATE OR DELETE ON aid_requests
     FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('request_id');
+DROP TRIGGER IF EXISTS trg_audit_emergency_requests ON emergency_requests;
+CREATE TRIGGER trg_audit_emergency_requests AFTER INSERT OR UPDATE OR DELETE ON emergency_requests
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('id');
 DROP TRIGGER IF EXISTS trg_audit_stock ON relief_stock;
 CREATE TRIGGER trg_audit_stock     AFTER UPDATE ON relief_stock
     FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('type_id');
@@ -771,11 +928,21 @@ GRANT EXECUTE ON PROCEDURE sp_update_profile(int,text,text,text)              TO
 -- Admin (inherits resident + guest)
 GRANT role_resident TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_search_requests(text,text,int,int,date,date,text,text,int,int) TO role_admin;
+REVOKE ALL ON FUNCTION fn_admin_emergency_requests(text,text,text,date,date,text,text,int,int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fn_admin_emergency_requests(text,text,text,date,date,text,text,int,int) TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_search_users(text,text,text,text,int,int)                      TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_search_residents(text,text,text,int,int)                      TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_resident_details(int)                                          TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_request_report(date,date)                                      TO role_admin;
+REVOKE ALL ON FUNCTION fn_emergency_request_report(date,date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fn_emergency_request_report(date,date) TO role_admin;
+REVOKE ALL ON FUNCTION fn_admin_feedback(text,text,int,int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fn_admin_feedback(text,text,int,int) TO role_admin;
+REVOKE ALL ON PROCEDURE sp_reply_feedback(bigint,text) FROM PUBLIC;
+GRANT EXECUTE ON PROCEDURE sp_reply_feedback(bigint,text) TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_update_request_status(bigint,text,int,text) TO role_admin;
+REVOKE ALL ON PROCEDURE sp_update_emergency_request(int,text,text) FROM PUBLIC;
+GRANT EXECUTE ON PROCEDURE sp_update_emergency_request(int,text,text) TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_review_user(int,text,text)                  TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_update_user_role(int,text)                  TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_save_resident_details(int,text,text,text,text,date,text,text,text,text,text,text,text,text,text,text,text,text,text,date,text,text) TO role_admin;
@@ -797,7 +964,7 @@ RETURNS TABLE (residents bigint, pending_accounts bigint, pending_requests bigin
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     SELECT (SELECT count(*) FROM users WHERE role IN ('resident', 'family_rep') AND status = 'approved'),
            (SELECT count(*) FROM users WHERE role IN ('resident', 'family_rep') AND status = 'pending'),
-           (SELECT count(*) FROM aid_requests WHERE status = 'Pending'),
+           (SELECT count(*) FROM emergency_requests WHERE lower(status) = 'pending'),
            (SELECT coalesce(sum(stock_qty), 0) FROM relief_stock)::bigint;
 $$;
 REVOKE EXECUTE ON FUNCTION fn_admin_stats() FROM PUBLIC;

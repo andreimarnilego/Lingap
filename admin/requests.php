@@ -3,53 +3,50 @@ include("../shared/admin-guard.php");
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 csrf_check();
-$id     = (int)($_POST["id"] ?? 0);
+$id = filter_var($_POST["id"] ?? null, FILTER_VALIDATE_INT);
 $status = $_POST["status"] ?? "";
-$reason = trim($_POST["reason"] ?? "");
+$adminNote = $_POST["admin_note"] ?? "";
 
-if (!in_array($status, ["Approved", "Distributed", "Denied"], true)) {
-flash("danger", "Unknown action.");
+if ($id === false || $id < 1 || !in_array($status, ["pending", "in progress", "resolved"], true) || !is_string($adminNote)) {
+flash("danger", "Invalid emergency request update.");
 } else {
 $ok = q(
     'admin',
-    "CALL sp_update_request_status($1::bigint, $2::text, $3::int, $4::text)",
-    [$id, $status, (int)$_SESSION["user_id"], $reason !== "" ? $reason : null]
+    "CALL sp_update_emergency_request($1::int, $2::text, $3::text)",
+    [$id, $status, trim($adminNote)]
 ) !== false;
-$ok ? flash("success", "Request #$id marked $status.") : flash("danger", db_error());
+$ok ? flash("success", "Emergency request #$id updated.") : flash("danger", db_error());
 }
-header("Location: requests.php?" . clean_qs($_POST["qs"] ?? ""));
+$query = $_POST["qs"] ?? "";
+header("Location: requests.php?" . (is_string($query) ? clean_qs($query) : ""));
 exit;
 }
 
 $search  = get_text("q");
-$status  = pick("status", ["Pending", "Approved", "Distributed", "Denied"]);
-$typeId  = get_int("type");
-$eventId = get_int("event");
+$status  = pick("status", ["pending", "in progress", "resolved"]);
+$urgency = pick("urgency", ["Low", "High", "Critical"]);
 $from    = get_date("from");
 $to      = get_date("to");
-$sort    = pick("sort", ["date", "status", "type", "name"], "date");
+$sort    = pick("sort", ["date", "status", "urgency", "resident"], "date");
 $dir     = pick("dir", ["ASC", "DESC"], "DESC");
 $perPage = 15;
 $page    = max(1, (int)($_GET["page"] ?? 1));
 
 $rows = q(
 'admin',
-"SELECT * FROM fn_search_requests($1::text, $2::text, $3::int, $4::int, $5::date, $6::date,
-                                $7::text, $8::text, $9::int, $10::int)",
-[$search ?: null, $status ?: null, $typeId, $eventId, $from, $to, $sort, $dir, $perPage + 1, ($page - 1) * $perPage]
+"SELECT * FROM fn_admin_emergency_requests($1::text, $2::text, $3::text, $4::date, $5::date,
+                                          $6::text, $7::text, $8::int, $9::int)",
+[$search ?: null, $status ?: null, $urgency ?: null, $from, $to, $sort, $dir, $perPage + 1, ($page - 1) * $perPage]
 );
 $loadError = ($rows === false) ? db_error() : "";
 $rows    = $rows ?: [];
 $hasNext = count($rows) > $perPage;
 $rows    = array_slice($rows, 0, $perPage);
-
-$types  = q('admin', "SELECT * FROM fn_relief_types()") ?: [];
-$events = q('admin', "SELECT * FROM fn_relief_events()") ?: [];
 ?>
 <!doctype html>
 <html lang="en">
 
-<?php $pageName = "Relief Operation";
+<?php $pageName = "Emergency Requests";
 $path = "../";
 $css = "assets/css/dashboard.css"; ?>
 <?php include("../shared/head.php") ?>
@@ -67,40 +64,32 @@ include("../shared/admin-bar.php"); ?>
     <div class="section-heading">
     <div class="section-icon"><i class="fa-solid fa-clipboard-list"></i></div>
     <div>
-        <h5>Aid requests</h5>
-        <p>Search, filter and process relief requests</p>
+        <h5>Emergency assistance requests</h5>
+        <p>Review resident requests and update their status and barangay note.</p>
     </div>
+    <a href="reports.php#aid-request-log" class="btn-mini btn-mini-no text-decoration-none ms-auto">Request log report</a>
     </div>
 
     <form method="get" class="filter-bar">
     <div>
-        <label for="q">Resident name</label>
-        <input id="q" name="q" class="form-control" value="<?= h($search) ?>" placeholder="e.g. Cruz">
+        <label for="q">Search requests</label>
+        <input id="q" name="q" class="form-control" value="<?= h($search) ?>" placeholder="Resident, need, description, or location">
     </div>
     <div>
         <label for="status">Status</label>
         <select id="status" name="status" class="form-select">
         <option value="">All</option>
-        <?php foreach (["Pending", "Approved", "Distributed", "Denied"] as $s): ?>
-            <option <?= $status === $s ? "selected" : "" ?>><?= $s ?></option>
+        <?php foreach (["pending" => "Pending", "in progress" => "In progress", "resolved" => "Resolved"] as $value => $label): ?>
+            <option value="<?= h($value) ?>" <?= $status === $value ? "selected" : "" ?>><?= h($label) ?></option>
         <?php endforeach; ?>
         </select>
     </div>
     <div>
-        <label for="type">Aid type</label>
-        <select id="type" name="type" class="form-select">
+        <label for="urgency">Urgency</label>
+        <select id="urgency" name="urgency" class="form-select">
         <option value="">All</option>
-        <?php foreach ($types as $t): ?>
-            <option value="<?= (int)$t["type_id"] ?>" <?= $typeId === (int)$t["type_id"] ? "selected" : "" ?>><?= h($t["type_name"]) ?></option>
-        <?php endforeach; ?>
-        </select>
-    </div>
-    <div>
-        <label for="event">Event</label>
-        <select id="event" name="event" class="form-select">
-        <option value="">All</option>
-        <?php foreach ($events as $e): ?>
-            <option value="<?= (int)$e["event_id"] ?>" <?= $eventId === (int)$e["event_id"] ? "selected" : "" ?>><?= h($e["event_name"]) ?></option>
+        <?php foreach (["Low", "High", "Critical"] as $level): ?>
+            <option value="<?= h($level) ?>" <?= $urgency === $level ? "selected" : "" ?>><?= h($level) ?></option>
         <?php endforeach; ?>
         </select>
     </div>
@@ -126,52 +115,50 @@ include("../shared/admin-bar.php"); ?>
         <thead>
             <tr>
             <th>#</th>
-            <th><?= sort_link("Resident", "name", $sort, $dir) ?></th>
-            <th><?= sort_link("Aid / Event", "type", $sort, $dir) ?></th>
-            <th>Household</th>
-            <th>Qty</th>
+            <th><?= sort_link("Resident", "resident", $sort, $dir) ?></th>
+            <th>Need / urgency</th>
+            <th>Description</th>
+            <th>Location</th>
             <th><?= sort_link("Requested", "date", $sort, $dir) ?></th>
             <th><?= sort_link("Status", "status", $sort, $dir) ?></th>
-            <th>Actions</th>
+            <th>Barangay note / action</th>
             </tr>
         </thead>
         <tbody>
             <?php foreach ($rows as $r): ?>
             <tr>
                 <td><?= (int)$r["request_id"] ?></td>
-                <td><strong><?= h($r["resident_name"]) ?></strong><span class="sub"><?= h($r["address"]) ?></span></td>
-                <td><?= h($r["type_name"]) ?><span class="sub"><?= h($r["event_name"]) ?></span></td>
-                <td><?= (int)$r["household_size"] ?></td>
-                <td><?= (int)$r["quantity"] ?></td>
-                <td><?= h(date("M j, Y", strtotime($r["requested_at"]))) ?></td>
+                <td><strong><?= h($r["resident_name"]) ?></strong><span class="sub"><?= h($r["contact"]) ?></span></td>
+                <td><?= h($r["need_type"]) ?><span class="sub"><?= h($r["urgency"]) ?> urgency</span></td>
+                <td><?= nl2br(h($r["description"])) ?></td>
+                <td><?= h($r["location"]) ?></td>
+                <td><?= h(date("M j, Y g:i A", strtotime($r["created_at"]))) ?></td>
                 <td>
                 <?= status_badge($r["status"]) ?>
-                <?php if ($r["status"] === "Denied" && $r["deny_reason"]): ?>
-                    <span class="sub"><?= h($r["deny_reason"]) ?></span>
+                <?php if ($r["admin_note"]): ?>
+                    <span class="sub"><?= nl2br(h($r["admin_note"])) ?></span>
                 <?php endif; ?>
                 </td>
-                <td class="row-actions">
-                <?php if ($r["status"] === "Pending" || $r["status"] === "Approved"): ?>
-                    <form method="post">
+                <td>
+                    <form method="post" class="admin-form" style="min-width:220px;">
                     <?= csrf_field() ?>
                     <input type="hidden" name="qs" value="<?= h($_SERVER["QUERY_STRING"] ?? "") ?>">
                     <input type="hidden" name="id" value="<?= (int)$r["request_id"] ?>">
-                    <?php if ($r["status"] === "Pending"): ?>
-                        <button name="status" value="Approved" class="btn-mini btn-mini-ok">Approve</button>
+                    <?php if (strtolower($r["status"]) === "resolved"): ?>
+                        <input type="hidden" name="status" value="resolved">
+                        <div class="small text-muted mb-1">Resolved</div>
                     <?php else: ?>
-                        <button name="status" value="Distributed" class="btn-mini btn-mini-ok">Distribute</button>
+                        <select name="status" class="form-select mb-2" aria-label="Status for request #<?= (int)$r["request_id"] ?>">
+                            <?php if (strtolower($r["status"]) === "pending"): ?>
+                                <option value="pending" selected>Pending</option>
+                            <?php endif; ?>
+                            <option value="in progress" <?= strtolower($r["status"]) === "in progress" ? "selected" : "" ?>>In progress</option>
+                            <option value="resolved">Resolved</option>
+                        </select>
                     <?php endif; ?>
+                    <textarea name="admin_note" class="form-control mb-2" rows="2" maxlength="2000" placeholder="Note for resident"><?= h($r["admin_note"] ?? "") ?></textarea>
+                    <button class="btn-mini btn-mini-ok">Save update</button>
                     </form>
-                    <form method="post">
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="qs" value="<?= h($_SERVER["QUERY_STRING"] ?? "") ?>">
-                    <input type="hidden" name="id" value="<?= (int)$r["request_id"] ?>">
-                    <input name="reason" class="form-control" placeholder="Reason" maxlength="100" required>
-                    <button name="status" value="Denied" class="btn-mini btn-mini-no">Deny</button>
-                    </form>
-                <?php else: ?>
-                    <span class="sub">Closed<?= $r["processed_at"] ? " " . h(date("M j", strtotime($r["processed_at"]))) : "" ?></span>
-                <?php endif; ?>
                 </td>
             </tr>
             <?php endforeach; ?>

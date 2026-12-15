@@ -95,11 +95,11 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $hash = password_hash($password, PASSWORD_DEFAULT);
     pg_query_params(
       $conn,
-      "INSERT INTO users (fullname, address, phone, email, password, id_photo, status) VALUES ($1, $2, $3, $4, $5, $6, 'approved')",
+      "INSERT INTO users (fullname, address, phone, email, password, id_photo, status) VALUES ($1, $2, $3, $4, $5, $6, 'pending')",
       array($fullname, $address, $phone, $email, $hash, $photo)
     );
 
-    $success = "Account created! You can now log in.";
+    $success = "Registration request submitted. An admin must approve your account before you can log in.";
     $_POST = array();
   }
 }

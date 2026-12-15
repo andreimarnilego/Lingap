@@ -9,7 +9,7 @@
 --   * Family Representative eligibility for new stubs; existing stub recipients keep their records
 --   * rules + audit triggers for stubs, distributions and announcements
 --   * functions: distributions list, family representatives, resident's own stubs,
---     announcements list, relief operation report
+--     announcements list, relief operation report and stub transaction log
 --   * procedures: create/delete distribution, generate stubs, send stubs,
 --     claim stub, create/delete announcement
 --   * permissions for the guest/resident/admin roles
@@ -173,6 +173,24 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     ORDER BY d.schedule DESC, d.id DESC;
 $$;
 
+CREATE OR REPLACE FUNCTION fn_distribution_stub_log(
+    p_from date, p_to date, p_limit int DEFAULT 50, p_offset int DEFAULT 0)
+RETURNS TABLE (
+    distribution_id int, distribution_title text, schedule timestamp, location text,
+    stub_id int, stub_code text, resident_name text, resident_phone text,
+    stub_status text, sent_at timestamptz, claimed_at timestamp)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT d.id, d.title::text, d.schedule, d.location::text,
+           s.id, s.code::text, u.fullname::text, u.phone::text,
+           s.status::text, s.sent_at, s.claimed_at
+    FROM distributions d
+    LEFT JOIN stubs s ON s.distribution_id = d.id
+    LEFT JOIN users u ON u.id = s.user_id
+    WHERE d.schedule >= p_from AND d.schedule < p_to + 1
+    ORDER BY d.schedule DESC, d.id DESC, s.id
+    LIMIT least(greatest(p_limit, 1), 100) OFFSET greatest(p_offset, 0);
+$$;
+
 -- ---------- procedures ----------
 CREATE OR REPLACE PROCEDURE sp_create_distribution(
     IN p_title text, IN p_schedule timestamp, IN p_location text, INOUT p_id int)
@@ -283,6 +301,7 @@ REVOKE EXECUTE ON FUNCTION  fn_family_reps(int,text,text,int,int)         FROM P
 REVOKE EXECUTE ON FUNCTION  fn_my_stubs(int)                              FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION  fn_list_announcements(int,int)                FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION  fn_distribution_report(date,date)             FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION  fn_distribution_stub_log(date,date,int,int)   FROM PUBLIC;
 REVOKE EXECUTE ON PROCEDURE sp_create_distribution(text,timestamp,text,int) FROM PUBLIC;
 REVOKE EXECUTE ON PROCEDURE sp_delete_distribution(int)                   FROM PUBLIC;
 REVOKE EXECUTE ON PROCEDURE sp_generate_stubs(int,int[],int)              FROM PUBLIC;
@@ -299,6 +318,7 @@ GRANT EXECUTE ON FUNCTION fn_list_announcements(int,int)   TO role_resident;
 GRANT EXECUTE ON FUNCTION  fn_list_distributions()                         TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_family_reps(int,text,text,int,int)           TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_distribution_report(date,date)               TO role_admin;
+GRANT EXECUTE ON FUNCTION  fn_distribution_stub_log(date,date,int,int)    TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_create_distribution(text,timestamp,text,int) TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_delete_distribution(int)                     TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_generate_stubs(int,int[],int)                TO role_admin;
@@ -311,9 +331,10 @@ GRANT EXECUTE ON PROCEDURE sp_delete_announcement(int)                     TO ro
 -- DONE. Quick checks (run each one on its own):
 --   SELECT proname FROM pg_proc WHERE proname IN
 --     ('fn_list_distributions','fn_family_reps','fn_my_stubs','fn_list_announcements',
---      'fn_distribution_report','sp_create_distribution','sp_delete_distribution',
+--      'fn_distribution_report','fn_distribution_stub_log',
+--      'sp_create_distribution','sp_delete_distribution',
 --      'sp_generate_stubs','sp_send_stubs','sp_claim_stub',
---      'sp_create_announcement','sp_delete_announcement');                -- 12 rows
+--      'sp_create_announcement','sp_delete_announcement');                -- 13 rows
 --   SELECT column_name FROM information_schema.columns
 --    WHERE table_name = 'stubs' ORDER BY ordinal_position;               -- includes sent_at
 --

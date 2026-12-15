@@ -4,9 +4,10 @@ $adminLinks = [
 "dashboard"     => ["dashboard.php",     "Dashboard",        "fa-gauge"],
 "users"         => ["users.php",         "Residents",        "fa-users"],
 "distributions" => ["distributions.php", "Relief operation", "fa-people-carry-box"],
-"requests"      => ["requests.php",      "Aid requests",     "fa-clipboard-list"],
 "announcements" => ["announcements.php", "Announcements",    "fa-bullhorn"],
+"requests"      => ["requests.php",      "Emergency help",   "fa-clipboard-list"],
 "donations"     => ["donations.php",     "Donations",        "fa-boxes-stacked"],
+"feedback"      => ["feedback.php",      "Feedback",         "fa-comments"],
 "reports"       => ["reports.php",       "Reports",          "fa-chart-column"],
 ];
 ?>
