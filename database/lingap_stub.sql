@@ -221,24 +221,32 @@ END $$;
 CREATE OR REPLACE PROCEDURE sp_generate_stubs(
     IN p_distribution_id int, IN p_user_ids int[], INOUT p_created int)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE v_base int;
+DECLARE v_base bigint;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM distributions WHERE id = p_distribution_id) THEN
         RAISE EXCEPTION 'Distribution % not found', p_distribution_id;
     END IF;
 
     PERFORM pg_advisory_xact_lock(4201);          -- one generator at a time, so numbers never clash
-    SELECT coalesce(max(substring(code from '^SR-(\d+)$')::int), 0)
+    SELECT coalesce(max(substring(code from '^SR-(\d+)$')::bigint), 0)
       INTO v_base FROM stubs WHERE code ~ '^SR-\d+$';
 
+    WITH eligible AS (
+        SELECT u.id
+        FROM users u
+        WHERE u.role = 'family_rep' AND u.status = 'approved'
+          AND (p_user_ids IS NULL OR u.id = ANY (p_user_ids))
+          AND NOT EXISTS (SELECT 1 FROM stubs s
+                           WHERE s.user_id = u.id AND s.distribution_id = p_distribution_id)
+    ),
+    numbered AS (
+        SELECT id, v_base + row_number() OVER (ORDER BY id) AS code_number
+        FROM eligible
+    )
     INSERT INTO stubs (user_id, distribution_id, code)
-    SELECT u.id, p_distribution_id,
-           'SR-' || lpad((v_base + row_number() OVER (ORDER BY u.id))::text, 4, '0')
-    FROM users u
-    WHERE u.role = 'family_rep' AND u.status = 'approved'
-      AND (p_user_ids IS NULL OR u.id = ANY (p_user_ids))
-      AND NOT EXISTS (SELECT 1 FROM stubs s
-                       WHERE s.user_id = u.id AND s.distribution_id = p_distribution_id);
+    SELECT id, p_distribution_id,
+           'SR-' || lpad(code_number::text, greatest(4, length(code_number::text)), '0')
+    FROM numbered;
     GET DIAGNOSTICS p_created = ROW_COUNT;
 EXCEPTION
     WHEN unique_violation THEN
