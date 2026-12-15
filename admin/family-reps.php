@@ -156,16 +156,6 @@ include("../shared/admin-bar.php"); ?>
         </div>
     </div>
 
-    <form method="post" class="filter-bar mt-4 mb-0">
-        <?= csrf_field() ?>
-        <input type="hidden" name="distribution" value="<?= $distId ?>">
-        <input type="hidden" name="qs" value="<?= h($qs) ?>">
-        <div>
-        <label for="code">Resident shows a stub number</label>
-        <input id="code" name="code" class="form-control" placeholder="SR-0001" maxlength="20" required>
-        </div>
-        <button name="action" value="claim" class="btn-mini btn-mini-ok" style="padding:10px 18px;">Mark as claimed</button>
-    </form>
     </section>
 
     <section class="dash-card area-reqs">
@@ -208,19 +198,31 @@ include("../shared/admin-bar.php"); ?>
                 <th>Address</th>
                 <th>Stub no.</th>
                 <th>Status</th>
+                <th>Update status</th>
                 <th>Actions</th>
             </tr>
             </thead>
             <tbody>
             <?php foreach ($rows as $r): ?>
                 <tr>
-                <td><strong><?= h($r["fullname"]) ?></strong><span class="sub"><?= h($r["phone"]) ?></span></td>
-                <td><?= h($r["address"]) ?></td>
+                <td><strong><?= h(ucwords($r["fullname"])) ?></strong><span class="sub"><?= h($r["phone"]) ?></span></td>
+                <td><?= h(ucwords($r["address"])) ?></td>
                 <td><?= $r["stub_code"] ? "<strong>" . h($r["stub_code"]) . "</strong>" : "&mdash;" ?></td>
                 <td>
                     <?= stub_badge($r) ?>
                     <?php if ($r["stub_status"] === "claimed" && $r["claimed_at"]): ?>
                     <span class="sub"><?= h(date("M j, g:i A", strtotime($r["claimed_at"]))) ?></span>
+                    <?php endif; ?>
+                </td>
+                <td>
+                    <?php if (!empty($r["stub_code"]) && !empty($r["sent_at"]) && $r["stub_status"] !== "claimed"): ?>
+                    <form method="post" class="m-0" onsubmit="return confirm('Mark this relief stub as claimed?');">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="distribution" value="<?= $distId ?>">
+                        <input type="hidden" name="code" value="<?= h($r["stub_code"]) ?>">
+                        <input type="hidden" name="qs" value="<?= h($qs) ?>">
+                        <button name="action" value="claim" class="btn-mini btn-mini-ok">Mark as claimed</button>
+                    </form>
                     <?php endif; ?>
                 </td>
                 <td class="row-actions">
@@ -240,8 +242,6 @@ include("../shared/admin-bar.php"); ?>
                         <input type="hidden" name="qs" value="<?= h($qs) ?>">
                         <button name="action" value="send_one" class="btn-mini btn-mini-ok">Distribute stub</button>
                     </form>
-                    <?php else: ?>
-                    <span class="sub">&mdash;</span>
                     <?php endif; ?>
                 </td>
                 </tr>

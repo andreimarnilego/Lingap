@@ -2,7 +2,8 @@
 <!doctype html>
 <html lang="en">
 
-<?php $pageName = "Home"; $path = ""; ?>
+<?php $pageName = "Home";
+$path = ""; ?>
 <?php include("shared/head.php") ?>
 
 <body class="landing">

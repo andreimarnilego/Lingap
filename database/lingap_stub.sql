@@ -6,9 +6,10 @@
 --
 -- It adds:
 --   * stubs.sent_at  -> a stub is only visible to the resident after "Distribute stub"
+--   * Family Representative eligibility for new stubs; existing stub recipients keep their records
 --   * rules + audit triggers for stubs, distributions and announcements
 --   * functions: distributions list, family representatives, resident's own stubs,
---     announcements list, relief operation report
+--     announcements list, relief operation report and stub transaction log
 --   * procedures: create/delete distribution, generate stubs, send stubs,
 --     claim stub, create/delete announcement
 --   * permissions for the guest/resident/admin roles
@@ -49,6 +50,12 @@ BEGIN
         UPDATE stubs SET sent_at = now();
     END IF;
 END $$;
+
+-- Preserve existing stub recipients as Family Representatives.
+UPDATE users
+   SET role = 'family_rep'
+ WHERE role = 'resident'
+   AND id IN (SELECT DISTINCT user_id FROM stubs);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_stubs_user_distribution ON stubs (user_id, distribution_id);
 CREATE INDEX IF NOT EXISTS idx_stubs_distribution ON stubs (distribution_id, status);
@@ -104,7 +111,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     ORDER BY d.schedule DESC, d.id DESC;
 $$;
 
--- family representatives = approved resident accounts; filter by their stub state
+-- Family Representatives are the approved resident accounts eligible for stubs.
 CREATE OR REPLACE FUNCTION fn_family_reps(
     p_distribution_id int, p_search text DEFAULT NULL, p_filter text DEFAULT NULL,
     p_limit int DEFAULT 15, p_offset int DEFAULT 0)
@@ -116,7 +123,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
            s.code::text, s.status::text, s.sent_at, s.claimed_at, count(*) OVER ()
     FROM users u
     LEFT JOIN stubs s ON s.user_id = u.id AND s.distribution_id = p_distribution_id
-    WHERE u.role = 'resident' AND u.status = 'approved'
+    WHERE (u.role = 'family_rep' OR s.id IS NOT NULL) AND u.status = 'approved'
       AND (p_search IS NULL OR u.fullname ILIKE '%' || p_search || '%')
       AND (p_filter IS NULL
            OR (p_filter = 'nostub'  AND s.id IS NULL)
@@ -166,6 +173,24 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     ORDER BY d.schedule DESC, d.id DESC;
 $$;
 
+CREATE OR REPLACE FUNCTION fn_distribution_stub_log(
+    p_from date, p_to date, p_limit int DEFAULT 50, p_offset int DEFAULT 0)
+RETURNS TABLE (
+    distribution_id int, distribution_title text, schedule timestamp, location text,
+    stub_id int, stub_code text, resident_name text, resident_phone text,
+    stub_status text, sent_at timestamptz, claimed_at timestamp)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT d.id, d.title::text, d.schedule, d.location::text,
+           s.id, s.code::text, u.fullname::text, u.phone::text,
+           s.status::text, s.sent_at, s.claimed_at
+    FROM distributions d
+    LEFT JOIN stubs s ON s.distribution_id = d.id
+    LEFT JOIN users u ON u.id = s.user_id
+    WHERE d.schedule >= p_from AND d.schedule < p_to + 1
+    ORDER BY d.schedule DESC, d.id DESC, s.id
+    LIMIT least(greatest(p_limit, 1), 100) OFFSET greatest(p_offset, 0);
+$$;
+
 -- ---------- procedures ----------
 CREATE OR REPLACE PROCEDURE sp_create_distribution(
     IN p_title text, IN p_schedule timestamp, IN p_location text, INOUT p_id int)
@@ -191,29 +216,37 @@ EXCEPTION
         RAISE EXCEPTION 'Cannot delete: stubs were already generated for this distribution';
 END $$;
 
--- Generate stubs. p_user_ids = NULL means "every approved family representative
+-- Generate stubs. p_user_ids = NULL means "every approved Family Representative
 -- that does not have a stub for this distribution yet".
 CREATE OR REPLACE PROCEDURE sp_generate_stubs(
     IN p_distribution_id int, IN p_user_ids int[], INOUT p_created int)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE v_base int;
+DECLARE v_base bigint;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM distributions WHERE id = p_distribution_id) THEN
         RAISE EXCEPTION 'Distribution % not found', p_distribution_id;
     END IF;
 
     PERFORM pg_advisory_xact_lock(4201);          -- one generator at a time, so numbers never clash
-    SELECT coalesce(max(substring(code from '^SR-(\d+)$')::int), 0)
+    SELECT coalesce(max(substring(code from '^SR-(\d+)$')::bigint), 0)
       INTO v_base FROM stubs WHERE code ~ '^SR-\d+$';
 
+    WITH eligible AS (
+        SELECT u.id
+        FROM users u
+        WHERE u.role = 'family_rep' AND u.status = 'approved'
+          AND (p_user_ids IS NULL OR u.id = ANY (p_user_ids))
+          AND NOT EXISTS (SELECT 1 FROM stubs s
+                           WHERE s.user_id = u.id AND s.distribution_id = p_distribution_id)
+    ),
+    numbered AS (
+        SELECT id, v_base + row_number() OVER (ORDER BY id) AS code_number
+        FROM eligible
+    )
     INSERT INTO stubs (user_id, distribution_id, code)
-    SELECT u.id, p_distribution_id,
-           'SR-' || lpad((v_base + row_number() OVER (ORDER BY u.id))::text, 4, '0')
-    FROM users u
-    WHERE u.role = 'resident' AND u.status = 'approved'
-      AND (p_user_ids IS NULL OR u.id = ANY (p_user_ids))
-      AND NOT EXISTS (SELECT 1 FROM stubs s
-                       WHERE s.user_id = u.id AND s.distribution_id = p_distribution_id);
+    SELECT id, p_distribution_id,
+           'SR-' || lpad(code_number::text, greatest(4, length(code_number::text)), '0')
+    FROM numbered;
     GET DIAGNOSTICS p_created = ROW_COUNT;
 EXCEPTION
     WHEN unique_violation THEN
@@ -276,6 +309,7 @@ REVOKE EXECUTE ON FUNCTION  fn_family_reps(int,text,text,int,int)         FROM P
 REVOKE EXECUTE ON FUNCTION  fn_my_stubs(int)                              FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION  fn_list_announcements(int,int)                FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION  fn_distribution_report(date,date)             FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION  fn_distribution_stub_log(date,date,int,int)   FROM PUBLIC;
 REVOKE EXECUTE ON PROCEDURE sp_create_distribution(text,timestamp,text,int) FROM PUBLIC;
 REVOKE EXECUTE ON PROCEDURE sp_delete_distribution(int)                   FROM PUBLIC;
 REVOKE EXECUTE ON PROCEDURE sp_generate_stubs(int,int[],int)              FROM PUBLIC;
@@ -292,6 +326,7 @@ GRANT EXECUTE ON FUNCTION fn_list_announcements(int,int)   TO role_resident;
 GRANT EXECUTE ON FUNCTION  fn_list_distributions()                         TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_family_reps(int,text,text,int,int)           TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_distribution_report(date,date)               TO role_admin;
+GRANT EXECUTE ON FUNCTION  fn_distribution_stub_log(date,date,int,int)    TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_create_distribution(text,timestamp,text,int) TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_delete_distribution(int)                     TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_generate_stubs(int,int[],int)                TO role_admin;
@@ -304,9 +339,10 @@ GRANT EXECUTE ON PROCEDURE sp_delete_announcement(int)                     TO ro
 -- DONE. Quick checks (run each one on its own):
 --   SELECT proname FROM pg_proc WHERE proname IN
 --     ('fn_list_distributions','fn_family_reps','fn_my_stubs','fn_list_announcements',
---      'fn_distribution_report','sp_create_distribution','sp_delete_distribution',
+--      'fn_distribution_report','fn_distribution_stub_log',
+--      'sp_create_distribution','sp_delete_distribution',
 --      'sp_generate_stubs','sp_send_stubs','sp_claim_stub',
---      'sp_create_announcement','sp_delete_announcement');                -- 12 rows
+--      'sp_create_announcement','sp_delete_announcement');                -- 13 rows
 --   SELECT column_name FROM information_schema.columns
 --    WHERE table_name = 'stubs' ORDER BY ordinal_position;               -- includes sent_at
 --

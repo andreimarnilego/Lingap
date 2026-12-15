@@ -7,18 +7,25 @@ if ($from > $to) {
 [$from, $to] = [$to, $from];
 }
 
-$raw = q('admin', "SELECT * FROM fn_request_report($1::date, $2::date)", [$from, $to]);
-$opError = ($raw === false) ? db_error() : "";
+$raw = q('admin', "SELECT * FROM fn_emergency_request_report($1::date, $2::date)", [$from, $to]);
+$requestReportError = ($raw === false) ? db_error() : "";
 $raw = $raw ?: [];
+$requestTotal = array_sum(array_map(static function ($r) {
+    return (int)$r["total_requests"];
+}, $raw));
 
-$statuses = ["Pending", "Approved", "Distributed", "Denied"];
-$matrix = [];                      
-foreach ($raw as $r) {
-$matrix[$r["type_name"]][$r["status"]] = ["n" => (int)$r["total_requests"], "qty" => (int)$r["total_quantity"]];
-}
-$colTotals = array_fill_keys($statuses, 0);
-$grandRequests = 0;
-$grandDistributed = 0;
+$requestPage = max(1, (int)($_GET["page"] ?? 1));
+$requestPageSize = 50;
+$requestLog = q(
+    'admin',
+    "SELECT * FROM fn_admin_emergency_requests(NULL::text, NULL::text, NULL::text, $1::date, $2::date,
+                                              'date', 'DESC', $3::int, $4::int)",
+    [$from, $to, $requestPageSize + 1, ($requestPage - 1) * $requestPageSize]
+);
+$requestLogError = ($requestLog === false) ? db_error() : "";
+$requestLog = $requestLog ?: [];
+$requestLogHasNext = count($requestLog) > $requestPageSize;
+$requestLog = array_slice($requestLog, 0, $requestPageSize);
 
 $don = q('admin', "SELECT * FROM fn_donation_report($1::date, $2::date)", [$from, $to]);
 $donError = ($don === false) ? db_error() : "";
@@ -28,6 +35,18 @@ $stock = q('admin', "SELECT * FROM fn_relief_types()") ?: [];
 $dist = q('admin', "SELECT * FROM fn_distribution_report($1::date, $2::date)", [$from, $to]);
 $distError = ($dist === false) ? db_error() : "";
 $dist = $dist ?: [];
+
+$distributionPage = max(1, (int)($_GET["distribution_page"] ?? 1));
+$distributionPageSize = 50;
+$distributionLog = q(
+    'admin',
+    "SELECT * FROM fn_distribution_stub_log($1::date, $2::date, $3::int, $4::int)",
+    [$from, $to, $distributionPageSize + 1, ($distributionPage - 1) * $distributionPageSize]
+);
+$distributionLogError = ($distributionLog === false) ? db_error() : "";
+$distributionLog = $distributionLog ?: [];
+$distributionLogHasNext = count($distributionLog) > $distributionPageSize;
+$distributionLog = array_slice($distributionLog, 0, $distributionPageSize);
 
 $log = q('admin', "SELECT * FROM fn_list_donations(NULL::text, NULL::int, $1::date, $2::date, 30, 0)", [$from, $to]);
 $logError = ($log === false) ? db_error() : "";
@@ -70,58 +89,44 @@ include("../shared/admin-bar.php"); ?>
     </form>
 </section>
 
-<section class="dash-card area-reqs mb-4">
+<section class="dash-card area-reqs mb-4" id="aid-request-report">
     <div class="section-heading">
     <div class="section-icon"><i class="fa-solid fa-clipboard-list"></i></div>
     <div>
-        <h5>Aid request report</h5>
-        <p>Requests per aid type and status, <?= h(date("M j, Y", strtotime($from))) ?> to <?= h(date("M j, Y", strtotime($to))) ?></p>
+        <h5>Emergency request report</h5>
+        <p>Requests by need, urgency and status, <?= h(date("M j, Y", strtotime($from))) ?> to <?= h(date("M j, Y", strtotime($to))) ?></p>
     </div>
     </div>
 
-    <?php if ($opError): ?>
-    <div class="alert alert-danger"><?= h($opError) ?></div>
-    <?php elseif (empty($matrix)): ?>
+    <?php if ($requestReportError): ?>
+    <div class="alert alert-danger"><?= h($requestReportError) ?><br>Run <code>database/lingap_setup.sql</code> first.</div>
+    <?php elseif (empty($raw)): ?>
     <div class="empty-state">No requests in this period.</div>
     <?php else: ?>
     <div class="table-wrap">
         <table class="admin-table">
         <thead>
             <tr>
-            <th>Aid type</th>
-            <?php foreach ($statuses as $s): ?><th class="num"><?= $s ?></th><?php endforeach; ?>
-            <th class="num">Total requests</th>
-            <th class="num">Distributed qty</th>
+            <th>Type of need</th>
+            <th>Urgency</th>
+            <th>Status</th>
+            <th class="num">Requests</th>
             </tr>
         </thead>
         <tbody>
-            <?php foreach ($matrix as $type => $byStatus):
-            $rowTotal = 0;
-            foreach ($statuses as $s) {
-                $n = $byStatus[$s]["n"] ?? 0;
-                $rowTotal += $n;
-                $colTotals[$s] += $n;
-            }
-            $distQty = $byStatus["Distributed"]["qty"] ?? 0;
-            $grandRequests += $rowTotal;
-            $grandDistributed += $distQty;
-            ?>
+            <?php foreach ($raw as $r): ?>
             <tr>
-                <td><strong><?= h($type) ?></strong></td>
-                <?php foreach ($statuses as $s): ?>
-                <td class="num"><?= number_format($byStatus[$s]["n"] ?? 0) ?></td>
-                <?php endforeach; ?>
-                <td class="num"><strong><?= number_format($rowTotal) ?></strong></td>
-                <td class="num"><?= number_format($distQty) ?></td>
+                <td><strong><?= h($r["need_type"]) ?></strong></td>
+                <td><?= h($r["urgency"]) ?></td>
+                <td><?= status_badge($r["status"]) ?></td>
+                <td class="num"><?= number_format((int)$r["total_requests"]) ?></td>
             </tr>
             <?php endforeach; ?>
         </tbody>
         <tfoot>
             <tr>
-            <td>Total</td>
-            <?php foreach ($statuses as $s): ?><td class="num"><?= number_format($colTotals[$s]) ?></td><?php endforeach; ?>
-            <td class="num"><?= number_format($grandRequests) ?></td>
-            <td class="num"><?= number_format($grandDistributed) ?></td>
+            <td colspan="3">Total emergency requests</td>
+            <td class="num"><?= number_format($requestTotal) ?></td>
             </tr>
         </tfoot>
         </table>
@@ -129,7 +134,57 @@ include("../shared/admin-bar.php"); ?>
     <?php endif; ?>
 </section>
 
-<section class="dash-card area-reqs mb-4">
+<section class="dash-card area-reqs mb-4" id="aid-request-log">
+    <div class="section-heading">
+    <div class="section-icon"><i class="fa-solid fa-clock-rotate-left"></i></div>
+    <div>
+        <h5>Emergency request log</h5>
+        <p>Individual requests from <?= h(date("M j, Y", strtotime($from))) ?> to <?= h(date("M j, Y", strtotime($to))) ?></p>
+    </div>
+    </div>
+    <?php if ($requestLogError): ?>
+    <div class="alert alert-warning">Could not load: <?= h($requestLogError) ?><br>Run <code>database/lingap_setup.sql</code> first.</div>
+    <?php elseif (empty($requestLog)): ?>
+    <div class="empty-state">No emergency requests in this period.</div>
+    <?php else: ?>
+    <div class="table-wrap">
+        <table class="admin-table">
+        <thead>
+            <tr>
+            <th>#</th>
+            <th>Resident / Contact</th>
+            <th>Need / Urgency</th>
+            <th>Description</th>
+            <th>Location</th>
+            <th>Requested</th>
+            <th>Status / barangay note</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($requestLog as $r): ?>
+            <tr>
+                <td><?= (int)$r["request_id"] ?></td>
+                <td><strong><?= h($r["resident_name"]) ?></strong><span class="sub"><?= h($r["contact"]) ?></span></td>
+                <td><?= h($r["need_type"]) ?><span class="sub"><?= h($r["urgency"]) ?> urgency</span></td>
+                <td><?= nl2br(h($r["description"])) ?></td>
+                <td><?= h($r["location"]) ?></td>
+                <td><?= h(date("M j, Y g:i A", strtotime($r["created_at"]))) ?></td>
+                <td>
+                    <?= status_badge($r["status"]) ?>
+                    <?php if ($r["admin_note"]): ?>
+                        <span class="sub"><?= nl2br(h($r["admin_note"])) ?></span>
+                    <?php endif; ?>
+                </td>
+            </tr>
+            <?php endforeach; ?>
+        </tbody>
+        </table>
+    </div>
+    <?= pager($requestPage, $requestLogHasNext) ?>
+    <?php endif; ?>
+</section>
+
+<section class="dash-card area-reqs mb-4" id="relief-operation-log">
     <div class="section-heading">
     <div class="section-icon"><i class="fa-solid fa-people-carry-box"></i></div>
     <div>
@@ -138,7 +193,7 @@ include("../shared/admin-bar.php"); ?>
     </div>
     </div>
     <?php if ($distError): ?>
-    <div class="alert alert-warning">Could not load: <?= h($distError) ?><br>Run <code>database/lingap_setup.sql</code> first.</div>
+    <div class="alert alert-warning">Could not load: <?= h($distError) ?><br>Run <code>database/lingap_stub.sql</code> first.</div>
     <?php elseif (empty($dist)): ?>
     <div class="empty-state">No distributions in this period.</div>
     <?php else: ?>
@@ -150,8 +205,9 @@ include("../shared/admin-bar.php"); ?>
             <th>Schedule</th>
             <th class="num">Stubs</th>
             <th class="num">Sent</th>
+            <th class="num">Not sent</th>
             <th class="num">Claimed</th>
-            <th class="num">Not claimed</th>
+            <th class="num">Sent, not claimed</th>
             </tr>
         </thead>
         <tbody>
@@ -161,12 +217,82 @@ include("../shared/admin-bar.php"); ?>
                 <td><?= h(date("M j, Y g:i A", strtotime($d["schedule"]))) ?></td>
                 <td class="num"><?= number_format((int)$d["stubs_total"]) ?></td>
                 <td class="num"><?= number_format((int)$d["stubs_sent"]) ?></td>
+                <td class="num"><?= number_format((int)$d["stubs_total"] - (int)$d["stubs_sent"]) ?></td>
                 <td class="num"><?= number_format((int)$d["stubs_claimed"]) ?></td>
                 <td class="num"><?= number_format((int)$d["stubs_unclaimed"]) ?></td>
             </tr>
             <?php endforeach; ?>
         </tbody>
         </table>
+    </div>
+    <?php endif; ?>
+
+    <div class="section-heading mt-4">
+    <div class="section-icon"><i class="fa-solid fa-ticket"></i></div>
+    <div>
+        <h5>Stub transaction log</h5>
+        <p>Generated stubs, distribution times, and claim outcomes</p>
+    </div>
+    </div>
+    <?php if ($distributionLogError): ?>
+    <div class="alert alert-warning">Could not load: <?= h($distributionLogError) ?><br>Run <code>database/lingap_stub.sql</code> first.</div>
+    <?php elseif (empty($distributionLog)): ?>
+    <div class="empty-state">No stub transactions in this period.</div>
+    <?php else: ?>
+    <div class="table-wrap">
+        <table class="admin-table">
+        <thead>
+            <tr>
+            <th>Distribution</th>
+            <th>Resident / Contact</th>
+            <th>Stub code</th>
+            <th>Status</th>
+            <th>Sent at</th>
+            <th>Claimed at</th>
+            </tr>
+        </thead>
+        <tbody>
+            <?php foreach ($distributionLog as $r): ?>
+            <?php
+            $hasStub = $r["stub_id"] !== null;
+            $isClaimed = $hasStub && $r["stub_status"] === "claimed";
+            $isSent = $hasStub && !empty($r["sent_at"]);
+            $stubState = !$hasStub ? "No stub generated"
+                : ($isClaimed ? "Claimed" : ($isSent ? "Sent, not claimed" : "Generated, not sent"));
+            $stubStateClass = !$hasStub ? "status-pending"
+                : ($isClaimed ? "status-complete" : ($isSent ? "status-progress" : "status-pending"));
+            ?>
+            <tr>
+                <td>
+                    <strong><?= h($r["distribution_title"]) ?></strong>
+                    <span class="sub">#<?= (int)$r["distribution_id"] ?> | <?= h($r["location"]) ?></span>
+                    <span class="sub"><?= h(date("M j, Y g:i A", strtotime($r["schedule"]))) ?></span>
+                </td>
+                <td>
+                    <?php if ($hasStub): ?>
+                    <strong><?= h($r["resident_name"] ?? "") ?></strong>
+                    <span class="sub"><?= h($r["resident_phone"] ?? "") ?></span>
+                    <?php else: ?>
+                    <span class="sub">No resident assigned</span>
+                    <?php endif; ?>
+                </td>
+                <td><?= $hasStub ? h($r["stub_code"]) : "-" ?></td>
+                <td><span class="status-badge <?= h($stubStateClass) ?>"><?= h($stubState) ?></span></td>
+                <td><?= !empty($r["sent_at"]) ? h(date("M j, Y g:i A", strtotime($r["sent_at"]))) : "Not sent" ?></td>
+                <td><?= !empty($r["claimed_at"]) ? h(date("M j, Y g:i A", strtotime($r["claimed_at"]))) : "Not claimed" ?></td>
+            </tr>
+            <?php endforeach; ?>
+        </tbody>
+        </table>
+    </div>
+    <div class="pager">
+        <?= $distributionPage > 1
+            ? '<a class="dashboard-link" href="?' . h(qs(["distribution_page" => $distributionPage - 1])) . '#relief-operation-log"><i class="fa-solid fa-arrow-left"></i> Previous</a>'
+            : "<span></span>" ?>
+        <span>Page <?= $distributionPage ?></span>
+        <?= $distributionLogHasNext
+            ? '<a class="dashboard-link" href="?' . h(qs(["distribution_page" => $distributionPage + 1])) . '#relief-operation-log">Next <i class="fa-solid fa-arrow-right"></i></a>'
+            : "<span></span>" ?>
     </div>
     <?php endif; ?>
 </section>

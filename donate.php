@@ -192,48 +192,48 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     }
 
     if (empty($errors)) {
-    $phone = "+63 " . substr($digits, 0, 3) . " " . substr($digits, 3, 3) . " " . substr($digits, 6);
+        $phone = "+63 " . substr($digits, 0, 3) . " " . substr($digits, 3, 3) . " " . substr($digits, 6);
 
-    $payload = array();
-    foreach ($items as $item) {
-        $payload[] = array(
-            "category"       => $item["category"],
-            "sub_categories" => $item["subs"],
-            "quantity"       => $item["qty"],
-            "unit"           => $item["unit"],
-            "details"        => $item["details"]
-        );
-    }
+        $payload = array();
+        foreach ($items as $item) {
+            $payload[] = array(
+                "category"       => $item["category"],
+                "sub_categories" => $item["subs"],
+                "quantity"       => $item["qty"],
+                "unit"           => $item["unit"],
+                "details"        => $item["details"]
+            );
+        }
 
-    $res = q(
-        'guest',
-        "CALL sp_submit_donation($1::text, $2::text, $3::text, $4::text, $5::text, $6::text,
+        $res = q(
+            'guest',
+            "CALL sp_submit_donation($1::text, $2::text, $3::text, $4::text, $5::text, $6::text,
                                 $7::text, $8::text, $9::text, $10::date, $11::text, $12::jsonb, NULL)",
-        array(
-            $fullname,
-            $type,
-            $type == "Organization" ? $org : null,
-            $email,
-            $phone,
-            $note == "" ? null : $note,
-            $method,
-            $method == "drop-off" ? $location : null,
-            $method == "pick-up" ? $pickup : null,
-            $date,
-            $time,
-            json_encode($payload)
-        )
-    );
+            array(
+                $fullname,
+                $type,
+                $type == "Organization" ? $org : null,
+                $email,
+                $phone,
+                $note == "" ? null : $note,
+                $method,
+                $method == "drop-off" ? $location : null,
+                $method == "pick-up" ? $pickup : null,
+                $date,
+                $time,
+                json_encode($payload)
+            )
+        );
 
-    if ($res !== false) {
-        $_SESSION["donation_done"] = (int)$res[0]["p_id"];
-        header("Location: donate.php");
-        exit;
-    } else {
-        error_log("Donation failed: " . db_error());
-        $errors["general"] = "Something went wrong while saving your donation. Please try again.";
+        if ($res !== false) {
+            $_SESSION["donation_done"] = (int)$res[0]["p_id"];
+            header("Location: donate.php");
+            exit;
+        } else {
+            error_log("Donation failed: " . db_error());
+            $errors["general"] = "Something went wrong while saving your donation. Please try again.";
+        }
     }
-}
 }
 ?>
 <!doctype html>

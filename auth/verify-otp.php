@@ -45,7 +45,6 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             $_SESSION["fullname"] = $user["fullname"];
             $_SESSION["profile_pic"] = $user["profile_pic"];
             $_SESSION["role"] = $user["role"];
-
             if ($user["status"] == "denied") {
                 header("Location: revise.php");
             } else if ($user["role"] === "admin") {
@@ -54,7 +53,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 header("Location: ../resident/dashboard.php");
             }
             exit;
-        }else {
+        } else {
             $_SESSION["otp"]["attempts"]++;
             $error = "Incorrect code.";
         }
