@@ -1,7 +1,6 @@
 <?php
 include("../shared/admin-guard.php");
 
-/* ---------- actions (all through stored procedures) ---------- */
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 csrf_check();
 $id = (int)($_POST["id"] ?? 0);

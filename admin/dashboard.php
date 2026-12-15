@@ -153,7 +153,7 @@ color: #A12020;
 
     <a href="users.php" class="btn-request d-block text-center text-decoration-none mb-2">
         <i class="fa-solid fa-users"></i> Residents</a>
-    <a href="requests.php" class="btn-request d-block text-center text-decoration-none mb-2">
+    <a href="distributions.php" class="btn-request d-block text-center text-decoration-none mb-2">
         <i class="fa-solid fa-clipboard-list"></i> Relief operation</a>
     <a href="donations.php" class="btn-request d-block text-center text-decoration-none mb-2">
         <i class="fa-solid fa-boxes-stacked"></i> Donations &amp; inventory</a>
