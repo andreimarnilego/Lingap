@@ -1,3 +1,4 @@
 shared/config.local.php
 vendor/
 shared/mail.php
+composer-setup.php
