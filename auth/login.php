@@ -1,6 +1,7 @@
 <?php
 session_start();
 include("../shared/db.php");
+include("../shared/mail.php");
 
 function old($key)
 {
@@ -39,17 +40,13 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     if ($user && password_verify($password, $user["password"])) {
       if ($user["status"] == "pending") {
         $error = "Your account is still waiting for admin verification.";
-      } else {
+      } else if (send_login_otp($user)) {
         session_regenerate_id(true);
-        $_SESSION["user_id"] = $user["id"];
-        $_SESSION["fullname"] = $user["fullname"];
-        $_SESSION["profile_pic"] = $user["profile_pic"];
-        if ($user["status"] == "denied") {
-          header("Location: revise.php");
-        } else {
-          header("Location: ../resident/dashboard.php");
-        }
+        $_SESSION["otp_user_id"] = $user["id"];
+        header("Location: verify-otp.php");
         exit;
+      } else {
+        $error = "We couldn't send the code. Please try again.";
       }
     } else {
       $errors["password"] = "Incorrect email or password.";
@@ -62,7 +59,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 
 <?php $pageName = "Login";
 $path = "../";
-$css = "assets/auth.css"; ?>
+$css = "assets/css/auth.css"; ?>
 <?php include("../shared/head.php") ?>
 
 <body>
