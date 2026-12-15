@@ -30,7 +30,12 @@
         </div>
         <div class="mb-3">
           <label class="form-label">Password</label>
-          <input type="password" name="password" class="form-control <?php echo invalid("password") ?>">
+          <div class="input-group">
+            <input type="password" name="password" id="password" class="form-control <?php echo invalid("password") ?>">
+            <button type="button" class="input-group-text pw-toggle" aria-label="sow password" aria-pressed="false">
+              <i class="fa fa-eye"></i>
+            </button>
+          </div>
           <?php feedback("password") ?>
         </div>
         <button type="submit" class="btn-auth">Login</button>

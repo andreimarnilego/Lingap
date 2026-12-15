@@ -82,11 +82,8 @@ $done = false;
 if (isset($_SESSION["donation_done"])) {
     $doneId = (int)$_SESSION["donation_done"];
     unset($_SESSION["donation_done"]);
-    $done = pg_fetch_assoc(pg_query_params(
-        $conn,
-        "SELECT id, method, dropoff_location, preferred_date, preferred_time FROM donations WHERE id = $1",
-        array($doneId)
-    ));
+    $rows = q('guest', "SELECT * FROM fn_donation_receipt($1::int)", array($doneId));
+    $done = $rows ? $rows[0] : false;
 }
 
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
@@ -195,53 +192,48 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     }
 
     if (empty($errors)) {
-        $phone = "+63 " . substr($digits, 0, 3) . " " . substr($digits, 3, 3) . " " . substr($digits, 6);
+    $phone = "+63 " . substr($digits, 0, 3) . " " . substr($digits, 3, 3) . " " . substr($digits, 6);
 
-        pg_query($conn, "BEGIN");
-        $res = pg_query_params(
-            $conn,
-            "INSERT INTO donations (donor_name, donor_type, organization, email, phone, note, method, dropoff_location, pickup_address, preferred_date, preferred_time)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
-            array(
-                $fullname,
-                $type,
-                $type == "Organization" ? $org : null,
-                $email,
-                $phone,
-                $note == "" ? null : $note,
-                $method,
-                $method == "drop-off" ? $location : null,
-                $method == "pick-up" ? $pickup : null,
-                $date,
-                $time
-            )
+    $payload = array();
+    foreach ($items as $item) {
+        $payload[] = array(
+            "category"       => $item["category"],
+            "sub_categories" => $item["subs"],
+            "quantity"       => $item["qty"],
+            "unit"           => $item["unit"],
+            "details"        => $item["details"]
         );
-
-        $ok = $res ? true : false;
-        if ($ok) {
-            $donationId = pg_fetch_result($res, 0, 0);
-            foreach ($items as $item) {
-                $r = pg_query_params(
-                    $conn,
-                    "INSERT INTO donation_items (donation_id, category, sub_categories, quantity, unit, details) VALUES ($1, $2, $3, $4, $5, $6)",
-                    array($donationId, $item["category"], $item["subs"], $item["qty"], $item["unit"], $item["details"])
-                );
-                if (!$r) {
-                    $ok = false;
-                }
-            }
-        }
-
-        if ($ok) {
-            pg_query($conn, "COMMIT");
-            $_SESSION["donation_done"] = $donationId;
-            header("Location: donate.php");
-            exit;
-        } else {
-            pg_query($conn, "ROLLBACK");
-            $errors["general"] = "Something went wrong while saving your donation. Please try again.";
-        }
     }
+
+    $res = q(
+        'guest',
+        "CALL sp_submit_donation($1::text, $2::text, $3::text, $4::text, $5::text, $6::text,
+                                $7::text, $8::text, $9::text, $10::date, $11::text, $12::jsonb, NULL)",
+        array(
+            $fullname,
+            $type,
+            $type == "Organization" ? $org : null,
+            $email,
+            $phone,
+            $note == "" ? null : $note,
+            $method,
+            $method == "drop-off" ? $location : null,
+            $method == "pick-up" ? $pickup : null,
+            $date,
+            $time,
+            json_encode($payload)
+        )
+    );
+
+    if ($res !== false) {
+        $_SESSION["donation_done"] = (int)$res[0]["p_id"];
+        header("Location: donate.php");
+        exit;
+    } else {
+        error_log("Donation failed: " . db_error());
+        $errors["general"] = "Something went wrong while saving your donation. Please try again.";
+    }
+}
 }
 ?>
 <!doctype html>

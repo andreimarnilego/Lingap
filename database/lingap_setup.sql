@@ -1,0 +1,624 @@
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS profile_pic varchar(255),
+  ADD COLUMN IF NOT EXISTS role       varchar(20) NOT NULL DEFAULT 'resident',
+  ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_role') THEN
+        ALTER TABLE users ADD CONSTRAINT chk_users_role CHECK (role IN ('resident','admin'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_status') THEN
+        ALTER TABLE users ADD CONSTRAINT chk_users_status CHECK (status IN ('pending','approved','denied'));
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS relief_types (
+    type_id   serial PRIMARY KEY,
+    type_name varchar(60) NOT NULL UNIQUE,
+    unit      varchar(20) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS relief_stock (                      -- inventory
+    type_id    int PRIMARY KEY REFERENCES relief_types(type_id),
+    stock_qty  int NOT NULL CHECK (stock_qty >= 0),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS relief_events (                     -- the disaster / program being responded to
+    event_id   serial PRIMARY KEY,
+    event_name varchar(100) NOT NULL UNIQUE,
+    started_on date NOT NULL
+);
+
+-- Transactional table: will hold 1,000,000+ rows
+CREATE TABLE IF NOT EXISTS aid_requests (
+    request_id     bigserial PRIMARY KEY,
+    user_id        int NOT NULL REFERENCES users(id),
+    type_id        int NOT NULL REFERENCES relief_types(type_id),
+    event_id       int NOT NULL REFERENCES relief_events(event_id),
+    household_size int NOT NULL CHECK (household_size BETWEEN 1 AND 30),
+    details        varchar(255),
+    quantity       int NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    status         varchar(15) NOT NULL DEFAULT 'Pending'
+                   CHECK (status IN ('Pending','Approved','Distributed','Denied')),
+    requested_at   timestamptz NOT NULL DEFAULT now(),
+    processed_at   timestamptz,
+    processed_by   int REFERENCES users(id),
+    deny_reason    varchar(100)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    audit_id   bigserial PRIMARY KEY,
+    table_name text NOT NULL,
+    action     text NOT NULL,
+    record_id  text,
+    old_data   jsonb,
+    new_data   jsonb,
+    changed_by text NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- ---------------------------------------------------------------------
+-- 1. STARTER DATA  (small lookup rows only, safe to re-run)
+-- ---------------------------------------------------------------------
+INSERT INTO relief_types (type_name, unit) VALUES
+ ('Food Pack','pack'), ('Drinking Water','gallon'), ('Hygiene Kit','kit'),
+ ('Medical Assistance','set'), ('Shelter Kit','kit')
+ON CONFLICT (type_name) DO NOTHING;
+
+-- stock starts at 0; record donations on the admin Donations page to raise it
+INSERT INTO relief_stock (type_id, stock_qty)
+SELECT type_id, 0 FROM relief_types
+ON CONFLICT (type_id) DO NOTHING;
+
+INSERT INTO relief_events (event_name, started_on) VALUES
+ ('Typhoon Relief 2024', '2024-09-20'), ('Taal Ashfall Response', '2025-01-12'),
+ ('Flood Response 2025', '2025-08-03'), ('Fire Victims Assistance', '2025-11-15'),
+ ('Monthly Community Pantry', '2026-01-05')
+ON CONFLICT (event_name) DO NOTHING;
+
+-- Admin account (login: admin@lingap.test / Admin@12345 -- change it!)
+INSERT INTO users (fullname, email, password, address, phone, status, role)
+VALUES ('Barangay Admin', 'admin@lingap.test', '$2y$10$caLzTOrnjUe.cEixkWwfEuQGjgr6AVTGuzeJFqFiylN.MEfTlnSIa',
+        'Brgy. San Roque Hall, Sto. Tomas, Batangas', '09170000000', 'approved', 'admin')
+ON CONFLICT (email) DO NOTHING;
+
+
+-- ---------------------------------------------------------------------
+-- 2. INDEXES
+-- ---------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_users_fullname      ON users (lower(fullname) text_pattern_ops);   -- prefix search / sorting by name
+CREATE INDEX IF NOT EXISTS idx_users_status_date   ON users (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_req_user            ON aid_requests (user_id);
+CREATE INDEX IF NOT EXISTS idx_req_status_date     ON aid_requests (status, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_req_date            ON aid_requests (requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_req_type            ON aid_requests (type_id);
+CREATE INDEX IF NOT EXISTS idx_req_event           ON aid_requests (event_id);
+ANALYZE;
+
+-- Proof (screenshot before/after creating idx_req_user):
+--   EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM aid_requests WHERE user_id = 100;
+
+-- ---------------------------------------------------------------------
+-- 3. FUNCTIONS (data retrieval)
+-- ---------------------------------------------------------------------
+
+-- Login lookup (the PHP app verifies the password hash with password_verify)
+DROP FUNCTION IF EXISTS fn_get_user_for_login(text);
+CREATE OR REPLACE FUNCTION fn_get_user_for_login(p_email text)
+RETURNS TABLE (id int, fullname text, password text, role text, status text,
+               deny_reason text, profile_pic text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT u.id, u.fullname::text, u.password::text, u.role::text, u.status::text,
+           u.deny_reason::text, u.profile_pic::text
+    FROM users u WHERE u.email = lower(trim(p_email));
+$$;
+
+CREATE OR REPLACE FUNCTION fn_relief_types()
+RETURNS TABLE (type_id int, type_name text, unit text, stock_qty int)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT t.type_id, t.type_name::text, t.unit::text, s.stock_qty
+    FROM relief_types t JOIN relief_stock s USING (type_id) ORDER BY t.type_name;
+$$;
+
+CREATE OR REPLACE FUNCTION fn_relief_events()
+RETURNS TABLE (event_id int, event_name text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT event_id, event_name::text FROM relief_events ORDER BY started_on DESC;
+$$;
+
+-- Resident: only MY requests, filter by status, sort newest/oldest/status/type
+CREATE OR REPLACE FUNCTION fn_my_requests(
+    p_user_id int, p_status text DEFAULT NULL, p_sort text DEFAULT 'newest',
+    p_limit int DEFAULT 10, p_offset int DEFAULT 0)
+RETURNS TABLE (request_id bigint, type_name text, event_name text, household_size int,
+               quantity int, status text, requested_at timestamptz,
+               processed_at timestamptz, deny_reason text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT cr.request_id, t.type_name::text, e.event_name::text, cr.household_size,
+           cr.quantity, cr.status::text, cr.requested_at, cr.processed_at, cr.deny_reason::text
+    FROM aid_requests cr
+    JOIN relief_types t  ON t.type_id  = cr.type_id
+    JOIN relief_events e ON e.event_id = cr.event_id
+    WHERE cr.user_id = p_user_id
+      AND (p_status IS NULL OR cr.status = p_status)
+    ORDER BY CASE WHEN p_sort = 'oldest' THEN cr.requested_at END ASC,
+             CASE WHEN p_sort = 'status' THEN cr.status END ASC,
+             CASE WHEN p_sort = 'type'   THEN t.type_name END ASC,
+             cr.requested_at DESC, cr.request_id DESC
+    LIMIT least(greatest(p_limit,1),100) OFFSET greatest(p_offset,0);
+$$;
+
+-- Admin: search / filter / sort across ALL requests (dynamic SQL so the
+-- ORDER BY can use the indexes even with 1,000,000+ rows)
+CREATE OR REPLACE FUNCTION fn_search_requests(
+    p_search text DEFAULT NULL, p_status text DEFAULT NULL,
+    p_type_id int DEFAULT NULL, p_event_id int DEFAULT NULL,
+    p_from date DEFAULT NULL,   p_to date DEFAULT NULL,
+    p_sort_by text DEFAULT 'date',      -- date | status | type | name
+    p_sort_dir text DEFAULT 'DESC',
+    p_limit int DEFAULT 20, p_offset int DEFAULT 0)
+RETURNS TABLE (request_id bigint, user_id int, resident_name text, address text,
+               type_name text, event_name text, household_size int, quantity int,
+               status text, requested_at timestamptz, processed_at timestamptz, deny_reason text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_sort text := CASE lower(p_sort_by) WHEN 'status' THEN 'cr.status'
+                        WHEN 'type' THEN 't.type_name' WHEN 'name' THEN 'u.fullname'
+                        ELSE 'cr.requested_at' END;           -- whitelist
+    v_dir  text := CASE WHEN upper(p_sort_dir) = 'ASC' THEN 'ASC' ELSE 'DESC' END;
+BEGIN
+    RETURN QUERY EXECUTE format($q$
+        SELECT cr.request_id, cr.user_id, u.fullname::text, u.address::text,
+               t.type_name::text, e.event_name::text, cr.household_size, cr.quantity,
+               cr.status::text, cr.requested_at, cr.processed_at, cr.deny_reason::text
+        FROM aid_requests cr
+        JOIN users u         ON u.id = cr.user_id
+        JOIN relief_types t  ON t.type_id = cr.type_id
+        JOIN relief_events e ON e.event_id = cr.event_id
+        WHERE ($1 IS NULL OR u.fullname ILIKE '%%' || $1 || '%%')
+          AND ($2 IS NULL OR cr.status = $2)
+          AND ($3 IS NULL OR cr.type_id = $3)
+          AND ($4 IS NULL OR cr.event_id = $4)
+          AND ($5 IS NULL OR cr.requested_at >= $5)
+          AND ($6 IS NULL OR cr.requested_at <  $6 + 1)
+        ORDER BY %s %s, cr.request_id DESC
+        LIMIT $7 OFFSET $8
+    $q$, v_sort, v_dir)
+    USING nullif(trim(p_search),''), p_status, p_type_id, p_event_id, p_from, p_to,
+          least(greatest(p_limit,1),100), greatest(p_offset,0);
+END $$;
+
+-- Admin: resident accounts (approval queue), with total count for paging
+CREATE OR REPLACE FUNCTION fn_search_users(
+    p_search text DEFAULT NULL, p_status text DEFAULT NULL,
+    p_sort_by text DEFAULT 'date', p_sort_dir text DEFAULT 'DESC',
+    p_limit int DEFAULT 20, p_offset int DEFAULT 0)
+RETURNS TABLE (id int, fullname text, email text, address text, phone text, id_photo text,
+               status text, deny_reason text, created_at timestamptz, total_count bigint)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_sort text := CASE lower(p_sort_by) WHEN 'name' THEN 'u.fullname'
+                        WHEN 'status' THEN 'u.status' ELSE 'u.created_at' END;
+    v_dir  text := CASE WHEN upper(p_sort_dir) = 'ASC' THEN 'ASC' ELSE 'DESC' END;
+BEGIN
+    RETURN QUERY EXECUTE format($q$
+        SELECT u.id, u.fullname::text, u.email::text, u.address::text, u.phone::text,
+               u.id_photo::text, u.status::text, u.deny_reason::text, u.created_at,
+               count(*) OVER ()
+        FROM users u
+        WHERE u.role = 'resident'
+          AND ($1 IS NULL OR u.fullname ILIKE '%%' || $1 || '%%')
+          AND ($2 IS NULL OR u.status = $2)
+        ORDER BY %s %s, u.id
+        LIMIT $3 OFFSET $4
+    $q$, v_sort, v_dir)
+    USING nullif(trim(p_search),''), p_status, least(greatest(p_limit,1),100), greatest(p_offset,0);
+END $$;
+
+-- Admin report
+CREATE OR REPLACE FUNCTION fn_request_report(p_from date, p_to date)
+RETURNS TABLE (type_name text, status text, total_requests bigint, total_quantity bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT t.type_name::text, cr.status::text, count(*), sum(cr.quantity)::bigint
+    FROM aid_requests cr JOIN relief_types t ON t.type_id = cr.type_id
+    WHERE cr.requested_at >= p_from AND cr.requested_at < p_to + 1
+    GROUP BY t.type_name, cr.status ORDER BY t.type_name, cr.status;
+$$;
+
+-- ---------------------------------------------------------------------
+-- 4. STORED PROCEDURES (C_UD). Do not COMMIT inside: the caller's
+--    transaction keeps each CALL atomic.
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE PROCEDURE sp_register_user(
+    IN p_fullname text, IN p_email text, IN p_password_hash text, IN p_address text,
+    IN p_phone text, IN p_id_photo text, INOUT p_user_id int)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF coalesce(trim(p_fullname),'') = '' THEN RAISE EXCEPTION 'Full name is required'; END IF;
+    IF p_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Invalid email address'; END IF;
+    IF coalesce(p_password_hash,'') = '' THEN RAISE EXCEPTION 'Password is required'; END IF;
+    IF p_phone !~ '^[0-9+]{7,15}$' THEN RAISE EXCEPTION 'Invalid phone number'; END IF;
+
+    INSERT INTO users (fullname, email, password, address, phone, id_photo, status, role)
+    VALUES (trim(p_fullname), lower(trim(p_email)), p_password_hash, trim(p_address),
+            p_phone, p_id_photo, 'pending', 'resident')
+    RETURNING id INTO p_user_id;
+EXCEPTION
+    WHEN unique_violation THEN RAISE EXCEPTION 'Email is already registered';
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_update_profile(
+    IN p_user_id int, IN p_fullname text, IN p_address text, IN p_phone text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF coalesce(trim(p_fullname),'') = '' THEN RAISE EXCEPTION 'Full name is required'; END IF;
+    IF p_phone !~ '^[0-9+]{7,15}$' THEN RAISE EXCEPTION 'Invalid phone number'; END IF;
+    UPDATE users SET fullname = trim(p_fullname), address = trim(p_address), phone = p_phone
+     WHERE id = p_user_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'User % not found', p_user_id; END IF;
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_review_user(
+    IN p_user_id int, IN p_status text, IN p_deny_reason text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF p_status NOT IN ('approved','denied') THEN
+        RAISE EXCEPTION 'Status must be approved or denied';
+    END IF;
+    UPDATE users
+       SET status = p_status,
+           deny_reason = CASE WHEN p_status = 'denied' THEN left(trim(p_deny_reason), 50) END
+     WHERE id = p_user_id AND role = 'resident';
+    IF NOT FOUND THEN RAISE EXCEPTION 'Resident % not found', p_user_id; END IF;
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_delete_user(IN p_user_id int)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    DELETE FROM users WHERE id = p_user_id AND role = 'resident';
+    IF NOT FOUND THEN RAISE EXCEPTION 'Resident % not found', p_user_id; END IF;
+EXCEPTION
+    WHEN foreign_key_violation THEN
+        RAISE EXCEPTION 'Cannot delete resident %: has aid requests on record', p_user_id;
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_create_aid_request(
+    IN p_user_id int, IN p_type_id int, IN p_event_id int,
+    IN p_household_size int, IN p_details text, INOUT p_request_id bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE v_status text;
+BEGIN
+    SELECT status INTO v_status FROM users WHERE id = p_user_id AND role = 'resident';
+    IF NOT FOUND THEN RAISE EXCEPTION 'Resident not found'; END IF;
+    IF v_status <> 'approved' THEN
+        RAISE EXCEPTION 'Your account must be approved before you can request aid';
+    END IF;
+    IF p_household_size IS NULL OR p_household_size NOT BETWEEN 1 AND 30 THEN
+        RAISE EXCEPTION 'Household size must be between 1 and 30';
+    END IF;
+    IF EXISTS (SELECT 1 FROM aid_requests
+                WHERE user_id = p_user_id AND type_id = p_type_id AND event_id = p_event_id
+                  AND status IN ('Pending','Approved')) THEN
+        RAISE EXCEPTION 'You already have an active request for this aid and event';
+    END IF;
+
+    INSERT INTO aid_requests (user_id, type_id, event_id, household_size, details)
+    VALUES (p_user_id, p_type_id, p_event_id, p_household_size, left(trim(p_details),255))
+    RETURNING request_id INTO p_request_id;          -- quantity/status set by trigger
+EXCEPTION
+    WHEN foreign_key_violation THEN RAISE EXCEPTION 'Invalid aid type or event';
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_update_request_status(
+    IN p_request_id bigint, IN p_status text, IN p_admin_id int, IN p_deny_reason text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    UPDATE aid_requests
+       SET status = p_status, processed_by = p_admin_id,
+           deny_reason = CASE WHEN p_status = 'Denied' THEN left(trim(p_deny_reason),100) END
+     WHERE request_id = p_request_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Request % not found', p_request_id; END IF;
+EXCEPTION
+    WHEN check_violation THEN
+        RAISE EXCEPTION 'Status must be Pending, Approved, Distributed or Denied';
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_cancel_request(IN p_request_id bigint, IN p_user_id int)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    DELETE FROM aid_requests
+     WHERE request_id = p_request_id AND user_id = p_user_id AND status = 'Pending';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Request not found, not yours, or already being processed';
+    END IF;
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_restock(IN p_type_id int, IN p_qty int)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF p_qty IS NULL OR p_qty <= 0 THEN RAISE EXCEPTION 'Quantity must be positive'; END IF;
+    UPDATE relief_stock SET stock_qty = stock_qty + p_qty, updated_at = now()
+     WHERE type_id = p_type_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Relief type % not found', p_type_id; END IF;
+END $$;
+
+-- ---------------------------------------------------------------------
+-- 6. TRIGGERS
+-- ---------------------------------------------------------------------
+
+-- 6a. Audit log (password hashes are stripped from the logged JSON)
+CREATE OR REPLACE FUNCTION trg_fn_audit() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE v_key text := TG_ARGV[0];
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO audit_log (table_name, action, record_id, new_data, changed_by)
+        VALUES (TG_TABLE_NAME, 'INSERT', to_jsonb(NEW)->>v_key, to_jsonb(NEW) - 'password', session_user);
+        RETURN NEW;
+    ELSIF TG_OP = 'UPDATE' THEN
+        INSERT INTO audit_log (table_name, action, record_id, old_data, new_data, changed_by)
+        VALUES (TG_TABLE_NAME, 'UPDATE', to_jsonb(NEW)->>v_key,
+                to_jsonb(OLD) - 'password', to_jsonb(NEW) - 'password', session_user);
+        RETURN NEW;
+    ELSE
+        INSERT INTO audit_log (table_name, action, record_id, old_data, changed_by)
+        VALUES (TG_TABLE_NAME, 'DELETE', to_jsonb(OLD)->>v_key, to_jsonb(OLD) - 'password', session_user);
+        RETURN OLD;
+    END IF;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_audit_users ON users;
+CREATE TRIGGER trg_audit_users     AFTER INSERT OR UPDATE OR DELETE ON users
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('id');
+DROP TRIGGER IF EXISTS trg_audit_requests ON aid_requests;
+CREATE TRIGGER trg_audit_requests  AFTER INSERT OR UPDATE OR DELETE ON aid_requests
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('request_id');
+DROP TRIGGER IF EXISTS trg_audit_stock ON relief_stock;
+CREATE TRIGGER trg_audit_stock     AFTER UPDATE ON relief_stock
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('type_id');
+
+-- 6b. Users: a denial needs a reason; approval clears it
+CREATE OR REPLACE FUNCTION trg_fn_users_rules() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+        IF NEW.status = 'denied' AND coalesce(trim(NEW.deny_reason),'') = '' THEN
+            RAISE EXCEPTION 'A reason is required when denying an account';
+        END IF;
+        IF NEW.status = 'approved' THEN NEW.deny_reason := NULL; END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_users_rules ON users;
+CREATE TRIGGER trg_users_rules BEFORE UPDATE ON users
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_users_rules();
+
+-- 6c. Requests: auto quantity (1 pack per 4 members), legal status flow,
+--     and automatic stock deduction when aid is Distributed
+CREATE OR REPLACE FUNCTION trg_fn_request_rules() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        NEW.status       := 'Pending';
+        NEW.requested_at := now();
+        NEW.quantity     := greatest(1, ceil(NEW.household_size / 4.0))::int;
+        NEW.processed_at := NULL;  NEW.processed_by := NULL;
+        RETURN NEW;
+    END IF;
+
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+        IF OLD.status IN ('Distributed','Denied') THEN
+            RAISE EXCEPTION 'Request % is already % and cannot be changed', OLD.request_id, OLD.status;
+        ELSIF OLD.status = 'Pending' AND NEW.status NOT IN ('Approved','Denied') THEN
+            RAISE EXCEPTION 'A pending request can only be approved or denied';
+        ELSIF OLD.status = 'Approved' AND NEW.status NOT IN ('Distributed','Denied') THEN
+            RAISE EXCEPTION 'An approved request can only be distributed or denied';
+        END IF;
+        IF NEW.status = 'Denied' AND coalesce(trim(NEW.deny_reason),'') = '' THEN
+            RAISE EXCEPTION 'A reason is required when denying a request';
+        END IF;
+
+        NEW.processed_at := now();
+
+        IF NEW.status = 'Distributed' THEN              -- inventory adjustment
+            UPDATE relief_stock SET stock_qty = stock_qty - NEW.quantity, updated_at = now()
+             WHERE type_id = NEW.type_id AND stock_qty >= NEW.quantity;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'Insufficient stock to distribute this request';
+            END IF;
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_request_rules ON aid_requests;
+CREATE TRIGGER trg_request_rules BEFORE INSERT OR UPDATE ON aid_requests
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_request_rules();
+
+-- ---------------------------------------------------------------------
+-- 5. ROLES, GRANT, REVOKE  (no direct table access for anyone)
+-- ---------------------------------------------------------------------
+REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
+REVOKE EXECUTE ON ALL FUNCTIONS  IN SCHEMA public FROM PUBLIC;
+REVOKE EXECUTE ON ALL PROCEDURES IN SCHEMA public FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON ROUTINES FROM PUBLIC;
+
+-- Roles are created only if they do not exist yet (roles are shared by the whole
+-- PostgreSQL server). An existing role keeps its current password.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_guest') THEN
+        CREATE ROLE role_guest NOLOGIN;      -- not logged in: register + login only
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_resident') THEN
+        CREATE ROLE role_resident NOLOGIN;   -- residents
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'role_admin') THEN
+        CREATE ROLE role_admin NOLOGIN;      -- barangay staff
+    END IF;
+
+    -- Login roles the PHP app connects with (CHANGE THE PASSWORDS)
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_guest') THEN
+        CREATE ROLE app_guest LOGIN PASSWORD 'ChangeMe_Guest1' IN ROLE role_guest;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_resident') THEN
+        CREATE ROLE app_resident LOGIN PASSWORD 'ChangeMe_Resident1' IN ROLE role_resident;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_admin') THEN
+        CREATE ROLE app_admin LOGIN PASSWORD 'ChangeMe_Admin1' IN ROLE role_admin;
+    END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA public TO role_guest, role_resident, role_admin;
+
+-- Guest
+GRANT EXECUTE ON FUNCTION  fn_get_user_for_login(text) TO role_guest;
+GRANT EXECUTE ON PROCEDURE sp_register_user(text,text,text,text,text,text,int) TO role_guest;
+
+-- Resident
+GRANT EXECUTE ON FUNCTION  fn_relief_types()  TO role_resident;
+GRANT EXECUTE ON FUNCTION  fn_relief_events() TO role_resident;
+GRANT EXECUTE ON FUNCTION  fn_my_requests(int,text,text,int,int) TO role_resident;
+GRANT EXECUTE ON PROCEDURE sp_create_aid_request(int,int,int,int,text,bigint) TO role_resident;
+GRANT EXECUTE ON PROCEDURE sp_cancel_request(bigint,int)                      TO role_resident;
+GRANT EXECUTE ON PROCEDURE sp_update_profile(int,text,text,text)              TO role_resident;
+
+-- Admin (inherits resident + guest)
+GRANT role_resident TO role_admin;
+GRANT EXECUTE ON FUNCTION  fn_search_requests(text,text,int,int,date,date,text,text,int,int) TO role_admin;
+GRANT EXECUTE ON FUNCTION  fn_search_users(text,text,text,text,int,int)                      TO role_admin;
+GRANT EXECUTE ON FUNCTION  fn_request_report(date,date)                                      TO role_admin;
+GRANT EXECUTE ON PROCEDURE sp_update_request_status(bigint,text,int,text) TO role_admin;
+GRANT EXECUTE ON PROCEDURE sp_review_user(int,text,text)                  TO role_admin;
+GRANT EXECUTE ON PROCEDURE sp_delete_user(int)                            TO role_admin;
+GRANT EXECUTE ON PROCEDURE sp_restock(int,int)                            TO role_admin;
+GRANT SELECT ON audit_log TO role_admin;
+
+-- More REVOKEs: only our roles may connect or create objects
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+DO $$
+BEGIN   -- applies to the CURRENT database, so the script is safe on lingap_db or lingap_test
+    EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database());
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO role_guest, role_resident, role_admin', current_database());
+END $$;
+
+-- Admin dashboard statistics (fast: small counts + one index-backed count)
+CREATE OR REPLACE FUNCTION fn_admin_stats()
+RETURNS TABLE (residents bigint, pending_accounts bigint, pending_requests bigint, stock_units bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT (SELECT count(*) FROM users WHERE role = 'resident' AND status = 'approved'),
+           (SELECT count(*) FROM users WHERE role = 'resident' AND status = 'pending'),
+           (SELECT count(*) FROM aid_requests WHERE status = 'Pending'),
+           (SELECT coalesce(sum(stock_qty), 0) FROM relief_stock)::bigint;
+$$;
+REVOKE EXECUTE ON FUNCTION fn_admin_stats() FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION fn_admin_stats() TO role_admin;
+
+-- =====================================================================
+-- DONATIONS patch for Lingap (table is named relief_donations so it cannot clash with an existing 'donations' table)  (run once on the same database as lingap_db.sql)
+-- Adds: donations table, trigger that raises relief stock, retrieval
+-- functions, a create procedure, and admin-only grants.
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS relief_donations (
+    donation_id bigserial PRIMARY KEY,
+    donor_name  varchar(100) NOT NULL,
+    type_id     int NOT NULL REFERENCES relief_types(type_id),
+    quantity    int NOT NULL CHECK (quantity > 0),
+    notes       varchar(255),
+    received_by int REFERENCES users(id),
+    received_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_relief_donations_date ON relief_donations (received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_relief_donations_type ON relief_donations (type_id);
+
+-- Trigger: every donation automatically increases the relief inventory
+CREATE OR REPLACE FUNCTION trg_fn_donation_stock() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    UPDATE relief_stock
+       SET stock_qty = stock_qty + NEW.quantity, updated_at = now()
+     WHERE type_id = NEW.type_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'No inventory row for aid type %', NEW.type_id;
+    END IF;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_donation_stock ON relief_donations;
+CREATE TRIGGER trg_donation_stock AFTER INSERT ON relief_donations
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_donation_stock();
+
+DROP TRIGGER IF EXISTS trg_audit_donations ON relief_donations;
+CREATE TRIGGER trg_audit_donations AFTER INSERT OR UPDATE OR DELETE ON relief_donations
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('donation_id');
+
+-- Procedure: record a donation (validation + friendly errors)
+CREATE OR REPLACE PROCEDURE sp_add_donation(
+    IN p_donor text, IN p_type_id int, IN p_qty int, IN p_notes text,
+    IN p_admin_id int, INOUT p_donation_id bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF coalesce(trim(p_donor),'') = '' THEN RAISE EXCEPTION 'Donor name is required'; END IF;
+    IF p_qty IS NULL OR p_qty < 1 OR p_qty > 100000 THEN
+        RAISE EXCEPTION 'Quantity must be between 1 and 100,000';
+    END IF;
+    INSERT INTO relief_donations (donor_name, type_id, quantity, notes, received_by)
+    VALUES (trim(p_donor), p_type_id, p_qty, left(trim(p_notes),255), p_admin_id)
+    RETURNING donation_id INTO p_donation_id;
+EXCEPTION
+    WHEN foreign_key_violation THEN RAISE EXCEPTION 'Invalid aid type';
+END $$;
+
+-- Function: donation list with search / filter, paginated
+CREATE OR REPLACE FUNCTION fn_list_donations(
+    p_search text DEFAULT NULL, p_type_id int DEFAULT NULL,
+    p_from date DEFAULT NULL,   p_to date DEFAULT NULL,
+    p_limit int DEFAULT 15,     p_offset int DEFAULT 0)
+RETURNS TABLE (donation_id bigint, donor_name text, type_name text, unit text,
+               quantity int, notes text, received_by_name text, received_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT d.donation_id, d.donor_name::text, t.type_name::text, t.unit::text,
+           d.quantity, d.notes::text, u.fullname::text, d.received_at
+    FROM relief_donations d
+    JOIN relief_types t ON t.type_id = d.type_id
+    LEFT JOIN users u   ON u.id = d.received_by
+    WHERE (p_search  IS NULL OR d.donor_name ILIKE '%' || p_search || '%')
+      AND (p_type_id IS NULL OR d.type_id = p_type_id)
+      AND (p_from    IS NULL OR d.received_at >= p_from)
+      AND (p_to      IS NULL OR d.received_at <  p_to + 1)
+    ORDER BY d.received_at DESC, d.donation_id DESC
+    LIMIT least(greatest(p_limit,1),100) OFFSET greatest(p_offset,0);
+$$;
+
+-- Function: donation report per aid type
+CREATE OR REPLACE FUNCTION fn_donation_report(p_from date, p_to date)
+RETURNS TABLE (type_name text, unit text, donations bigint, total_quantity bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT t.type_name::text, t.unit::text, count(d.donation_id), coalesce(sum(d.quantity),0)::bigint
+    FROM relief_types t
+    LEFT JOIN relief_donations d ON d.type_id = t.type_id
+         AND d.received_at >= p_from AND d.received_at < p_to + 1
+    GROUP BY t.type_id, t.type_name, t.unit
+    ORDER BY t.type_name;
+$$;
+
+-- Admin only
+REVOKE EXECUTE ON PROCEDURE sp_add_donation(text,int,int,text,int,bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION  fn_list_donations(text,int,date,date,int,int) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION  fn_donation_report(date,date)                 FROM PUBLIC;
+GRANT  EXECUTE ON PROCEDURE sp_add_donation(text,int,int,text,int,bigint) TO role_admin;
+GRANT  EXECUTE ON FUNCTION  fn_list_donations(text,int,date,date,int,int) TO role_admin;
+GRANT  EXECUTE ON FUNCTION  fn_donation_report(date,date)                 TO role_admin;
+
+-- ---------------------------------------------------------------------
+-- DONE. Next steps
+--   1. Put the same app_* passwords in shared/config.local.php
+--   2. Log in at auth/login.php with admin@lingap.test / Admin@12345
+--   3. Admin > Donations: record donations to fill the inventory
+-- ---------------------------------------------------------------------
