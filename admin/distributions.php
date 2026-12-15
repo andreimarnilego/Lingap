@@ -148,7 +148,7 @@ include("../shared/admin-bar.php"); ?>
             <tbody>
                 <?php foreach ($list as $d): ?>
                 <tr>
-                    <td><strong><?= h($d["title"]) ?></strong><span class="sub"><?= h($d["location"]) ?></span></td>
+                    <td><strong><?= h(ucwords($d["title"])) ?></strong><span class="sub"><?= h(ucwords($d["location"])) ?></span></td>
                     <td><?= h(date("M j, Y", strtotime($d["schedule"]))) ?><span class="sub"><?= h(date("g:i A", strtotime($d["schedule"]))) ?></span></td>
                     <td class="num"><?= number_format((int)$d["stubs_total"]) ?></td>
                     <td class="num"><?= number_format((int)$d["stubs_sent"]) ?></td>

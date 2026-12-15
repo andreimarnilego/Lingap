@@ -37,6 +37,26 @@
 .admin-bar a.active i {
     color: var(--accent);
 }
+.admin-subnav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+}
+.admin-subnav a {
+    padding: 8px 12px;
+    border-bottom: 2px solid transparent;
+    color: var(--secondary);
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-decoration: none;
+}
+.admin-subnav a:hover,
+.admin-subnav a.active {
+    border-bottom-color: var(--accent);
+    color: var(--secondary);
+}
 .status-denied {
     background: rgba(180, 30, 30, 0.12);
     color: #A12020;
@@ -174,6 +194,69 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     font-size: 0.74rem;
+}
+.resident-id-thumb {
+    width: 76px;
+    height: 52px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    object-fit: cover;
+}
+.account-role-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 245px;
+}
+.account-role-form .form-select {
+    min-width: 165px;
+    padding: 6px 26px 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--secondary);
+    font-size: 0.74rem;
+}
+.resident-detail-form .section-heading {
+    margin-bottom: 20px;
+}
+.resident-contact-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin-bottom: 24px;
+    padding: 12px 14px;
+    background: var(--navy-soft);
+    border-radius: var(--radius-sm);
+    font-size: 0.82rem;
+}
+.resident-contact-summary strong {
+    flex-basis: 100%;
+}
+.resident-form-section {
+    min-width: 0;
+    margin: 0 0 24px;
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+.resident-form-section legend {
+    float: none;
+    width: auto;
+    margin: 0;
+    padding: 0 8px;
+    color: var(--secondary);
+    font-size: 0.92rem;
+    font-weight: 700;
+}
+.resident-form-section .form-label {
+    margin-bottom: 5px;
+    color: var(--secondary);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+.resident-form-section .form-control,
+.resident-form-section .form-select {
+    font-size: 0.84rem;
 }
 .pager {
     display: flex;

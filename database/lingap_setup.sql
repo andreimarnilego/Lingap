@@ -1,17 +1,102 @@
 ALTER TABLE users
   ADD COLUMN IF NOT EXISTS profile_pic varchar(255),
   ADD COLUMN IF NOT EXISTS role       varchar(20) NOT NULL DEFAULT 'resident',
-  ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+  ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS first_name varchar(100),
+  ADD COLUMN IF NOT EXISTS middle_name varchar(100),
+  ADD COLUMN IF NOT EXISTS last_name varchar(100),
+  ADD COLUMN IF NOT EXISTS name_suffix varchar(30),
+  ADD COLUMN IF NOT EXISTS date_of_birth date,
+  ADD COLUMN IF NOT EXISTS birth_city varchar(100),
+  ADD COLUMN IF NOT EXISTS birth_province varchar(100),
+  ADD COLUMN IF NOT EXISTS sex_gender varchar(30),
+  ADD COLUMN IF NOT EXISTS civil_status varchar(30),
+  ADD COLUMN IF NOT EXISTS citizenship varchar(100),
+  ADD COLUMN IF NOT EXISTS house_lot_unit varchar(120),
+  ADD COLUMN IF NOT EXISTS block_building varchar(120),
+  ADD COLUMN IF NOT EXISTS street_name varchar(120),
+  ADD COLUMN IF NOT EXISTS purok_zone_sitio varchar(120),
+  ADD COLUMN IF NOT EXISTS subdivision_village varchar(120),
+  ADD COLUMN IF NOT EXISTS barangay varchar(100),
+  ADD COLUMN IF NOT EXISTS city_municipality varchar(100),
+  ADD COLUMN IF NOT EXISTS province varchar(100),
+  ADD COLUMN IF NOT EXISTS moved_in date,
+  ADD COLUMN IF NOT EXISTS residency_tenure varchar(30),
+  ADD COLUMN IF NOT EXISTS household_head_landlord varchar(200);
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS chk_users_role;
+ALTER TABLE users ADD CONSTRAINT chk_users_role CHECK (role IN ('resident','family_rep','admin'));
 
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_role') THEN
-        ALTER TABLE users ADD CONSTRAINT chk_users_role CHECK (role IN ('resident','admin'));
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_sex_gender') THEN
+        ALTER TABLE users ADD CONSTRAINT chk_users_sex_gender
+            CHECK (sex_gender IS NULL OR sex_gender IN ('Male','Female','Other','Prefer not to say'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_civil_status') THEN
+        ALTER TABLE users ADD CONSTRAINT chk_users_civil_status
+            CHECK (civil_status IS NULL OR civil_status IN ('Single','Married','Widowed','Separated','Divorced','Annulled'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_residency_tenure') THEN
+        ALTER TABLE users ADD CONSTRAINT chk_users_residency_tenure
+            CHECK (residency_tenure IS NULL OR residency_tenure IN ('Homeowner','Tenant/Renter','Boarder','Living with relatives'));
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_status') THEN
         ALTER TABLE users ADD CONSTRAINT chk_users_status CHECK (status IN ('pending','approved','denied'));
     END IF;
 END $$;
+
+CREATE TABLE IF NOT EXISTS resident_directory (
+    resident_id serial PRIMARY KEY,
+    user_id int UNIQUE REFERENCES users(id) ON DELETE SET NULL,
+    fullname varchar(350) NOT NULL,
+    first_name varchar(100),
+    middle_name varchar(100),
+    last_name varchar(100),
+    name_suffix varchar(30),
+    date_of_birth date,
+    birth_city varchar(100),
+    birth_province varchar(100),
+    sex_gender varchar(30),
+    civil_status varchar(30),
+    citizenship varchar(100),
+    house_lot_unit varchar(120),
+    block_building varchar(120),
+    street_name varchar(120),
+    purok_zone_sitio varchar(120),
+    subdivision_village varchar(120),
+    barangay varchar(100),
+    city_municipality varchar(100),
+    province varchar(100),
+    moved_in date,
+    residency_tenure varchar(30),
+    household_head_landlord varchar(200),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT chk_resident_directory_sex_gender
+        CHECK (sex_gender IS NULL OR sex_gender IN ('Male','Female','Other','Prefer not to say')),
+    CONSTRAINT chk_resident_directory_civil_status
+        CHECK (civil_status IS NULL OR civil_status IN ('Single','Married','Widowed','Separated','Divorced','Annulled')),
+    CONSTRAINT chk_resident_directory_tenure
+        CHECK (residency_tenure IS NULL OR residency_tenure IN ('Homeowner','Tenant/Renter','Boarder','Living with relatives'))
+);
+
+INSERT INTO resident_directory (
+    user_id, fullname, first_name, middle_name, last_name, name_suffix, date_of_birth,
+    birth_city, birth_province, sex_gender, civil_status, citizenship,
+    house_lot_unit, block_building, street_name, purok_zone_sitio, subdivision_village,
+    barangay, city_municipality, province, moved_in, residency_tenure, household_head_landlord
+)
+SELECT u.id, u.fullname, u.first_name, u.middle_name, u.last_name, u.name_suffix, u.date_of_birth,
+       u.birth_city, u.birth_province, u.sex_gender, u.civil_status, u.citizenship,
+       u.house_lot_unit, u.block_building, u.street_name, u.purok_zone_sitio, u.subdivision_village,
+       u.barangay, u.city_municipality, u.province, u.moved_in, u.residency_tenure, u.household_head_landlord
+FROM users u
+WHERE u.role IN ('resident', 'family_rep')
+ON CONFLICT (user_id) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_resident_directory_last_name
+    ON resident_directory (lower(last_name) text_pattern_ops);
 
 CREATE TABLE IF NOT EXISTS relief_types (
     type_id   serial PRIMARY KEY,
@@ -191,12 +276,20 @@ BEGIN
 END $$;
 
 -- Admin: resident accounts (approval queue), with total count for paging
-CREATE OR REPLACE FUNCTION fn_search_users(
+DROP FUNCTION IF EXISTS fn_search_users(text, text, text, text, integer, integer);
+CREATE FUNCTION fn_search_users(
     p_search text DEFAULT NULL, p_status text DEFAULT NULL,
     p_sort_by text DEFAULT 'date', p_sort_dir text DEFAULT 'DESC',
     p_limit int DEFAULT 20, p_offset int DEFAULT 0)
-RETURNS TABLE (id int, fullname text, email text, address text, phone text, id_photo text,
-               status text, deny_reason text, created_at timestamptz, total_count bigint)
+RETURNS TABLE (
+    id int, fullname text, email text, address text, phone text, id_photo text, role text,
+    status text, deny_reason text, created_at timestamptz,
+    first_name text, middle_name text, last_name text, name_suffix text,
+    date_of_birth date, birth_city text, birth_province text, sex_gender text,
+    civil_status text, citizenship text, house_lot_unit text, block_building text,
+    street_name text, purok_zone_sitio text, subdivision_village text, barangay text,
+    city_municipality text, province text, moved_in date, residency_tenure text,
+    household_head_landlord text, total_count bigint)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_sort text := CASE lower(p_sort_by) WHEN 'name' THEN 'u.fullname'
@@ -205,16 +298,74 @@ DECLARE
 BEGIN
     RETURN QUERY EXECUTE format($q$
         SELECT u.id, u.fullname::text, u.email::text, u.address::text, u.phone::text,
-               u.id_photo::text, u.status::text, u.deny_reason::text, u.created_at,
+               u.id_photo::text, u.role::text, u.status::text, u.deny_reason::text, u.created_at,
+               u.first_name::text, u.middle_name::text, u.last_name::text, u.name_suffix::text,
+               u.date_of_birth, u.birth_city::text, u.birth_province::text, u.sex_gender::text,
+               u.civil_status::text, u.citizenship::text, u.house_lot_unit::text, u.block_building::text,
+               u.street_name::text, u.purok_zone_sitio::text, u.subdivision_village::text, u.barangay::text,
+               u.city_municipality::text, u.province::text, u.moved_in, u.residency_tenure::text,
+               u.household_head_landlord::text,
                count(*) OVER ()
         FROM users u
-        WHERE u.role = 'resident'
+        WHERE u.role IN ('resident', 'family_rep')
           AND ($1 IS NULL OR u.fullname ILIKE '%%' || $1 || '%%')
           AND ($2 IS NULL OR u.status = $2)
         ORDER BY %s %s, u.id
         LIMIT $3 OFFSET $4
     $q$, v_sort, v_dir)
     USING nullif(trim(p_search),''), p_status, least(greatest(p_limit,1),100), greatest(p_offset,0);
+END $$;
+
+DROP FUNCTION IF EXISTS fn_resident_details(int);
+CREATE FUNCTION fn_resident_details(p_resident_id int)
+RETURNS TABLE (
+    resident_id int, user_id int, fullname text, first_name text, middle_name text,
+    last_name text, name_suffix text, date_of_birth date, birth_city text,
+    birth_province text, sex_gender text, civil_status text, citizenship text,
+    house_lot_unit text, block_building text, street_name text, purok_zone_sitio text,
+    subdivision_village text, barangay text, city_municipality text, province text,
+    moved_in date, residency_tenure text, household_head_landlord text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT d.resident_id, d.user_id, d.fullname::text, d.first_name::text, d.middle_name::text,
+           d.last_name::text, d.name_suffix::text, d.date_of_birth, d.birth_city::text,
+           d.birth_province::text, d.sex_gender::text, d.civil_status::text,
+           d.citizenship::text, d.house_lot_unit::text, d.block_building::text,
+           d.street_name::text, d.purok_zone_sitio::text, d.subdivision_village::text,
+           d.barangay::text, d.city_municipality::text, d.province::text, d.moved_in,
+           d.residency_tenure::text, d.household_head_landlord::text
+    FROM resident_directory d
+    WHERE d.resident_id = p_resident_id;
+$$;
+
+CREATE OR REPLACE FUNCTION fn_search_residents(
+    p_search text DEFAULT NULL, p_sort_by text DEFAULT 'name', p_sort_dir text DEFAULT 'ASC',
+    p_limit int DEFAULT 20, p_offset int DEFAULT 0)
+RETURNS TABLE (
+    resident_id int, fullname text, first_name text, middle_name text, last_name text,
+    name_suffix text, date_of_birth date, birth_city text, birth_province text,
+    sex_gender text, civil_status text, citizenship text, house_lot_unit text,
+    block_building text, street_name text, purok_zone_sitio text,
+    subdivision_village text, barangay text, city_municipality text, province text,
+    moved_in date, residency_tenure text, household_head_landlord text, total_count bigint)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_sort text := CASE lower(p_sort_by) WHEN 'date' THEN 'd.created_at' ELSE 'd.fullname' END;
+    v_dir text := CASE WHEN upper(p_sort_dir) = 'DESC' THEN 'DESC' ELSE 'ASC' END;
+BEGIN
+    RETURN QUERY EXECUTE format($q$
+        SELECT d.resident_id, d.fullname::text, d.first_name::text, d.middle_name::text,
+               d.last_name::text, d.name_suffix::text, d.date_of_birth, d.birth_city::text,
+               d.birth_province::text, d.sex_gender::text, d.civil_status::text,
+               d.citizenship::text, d.house_lot_unit::text, d.block_building::text,
+               d.street_name::text, d.purok_zone_sitio::text, d.subdivision_village::text,
+               d.barangay::text, d.city_municipality::text, d.province::text, d.moved_in,
+               d.residency_tenure::text, d.household_head_landlord::text, count(*) OVER ()
+        FROM resident_directory d
+        WHERE ($1 IS NULL OR d.fullname ILIKE '%%' || $1 || '%%')
+        ORDER BY %s %s, d.resident_id
+        LIMIT $2 OFFSET $3
+    $q$, v_sort, v_dir)
+    USING nullif(trim(p_search),''), least(greatest(p_limit,1),100), greatest(p_offset,0);
 END $$;
 
 -- Admin report
@@ -270,15 +421,142 @@ BEGIN
     UPDATE users
        SET status = p_status,
            deny_reason = CASE WHEN p_status = 'denied' THEN left(trim(p_deny_reason), 50) END
-     WHERE id = p_user_id AND role = 'resident';
-    IF NOT FOUND THEN RAISE EXCEPTION 'Resident % not found', p_user_id; END IF;
+     WHERE id = p_user_id AND role IN ('resident', 'family_rep');
+    IF NOT FOUND THEN RAISE EXCEPTION 'Resident account % not found', p_user_id; END IF;
+END $$;
+
+CREATE OR REPLACE PROCEDURE sp_update_user_role(IN p_user_id int, IN p_role text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+    IF p_role IS NULL OR p_role NOT IN ('resident', 'family_rep') THEN
+        RAISE EXCEPTION 'Role must be resident or family_rep';
+    END IF;
+    UPDATE users
+       SET role = p_role
+     WHERE id = p_user_id
+       AND status = 'approved'
+       AND role IN ('resident', 'family_rep');
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Approved resident account % not found', p_user_id;
+    END IF;
+END $$;
+
+DROP PROCEDURE IF EXISTS sp_update_resident_details(int,text,text,text,text,date,text,text,text,text,text,text,text,text,text,text,text,text,text,date,text,text);
+CREATE OR REPLACE PROCEDURE sp_save_resident_details(
+    IN p_resident_id int, IN p_first_name text, IN p_middle_name text, IN p_last_name text,
+    IN p_name_suffix text, IN p_date_of_birth date, IN p_birth_city text,
+    IN p_birth_province text, IN p_sex_gender text, IN p_civil_status text,
+    IN p_citizenship text, IN p_house_lot_unit text, IN p_block_building text,
+    IN p_street_name text, IN p_purok_zone_sitio text, IN p_subdivision_village text,
+    IN p_barangay text, IN p_city_municipality text, IN p_province text,
+    IN p_moved_in date, IN p_residency_tenure text, IN p_household_head_landlord text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_fullname text;
+    v_address text;
+    v_user_id int;
+BEGIN
+    IF coalesce(trim(p_first_name), '') = '' OR coalesce(trim(p_last_name), '') = '' THEN
+        RAISE EXCEPTION 'First name and last name are required';
+    END IF;
+    IF p_date_of_birth IS NULL OR p_date_of_birth > CURRENT_DATE THEN
+        RAISE EXCEPTION 'Enter a valid date of birth';
+    END IF;
+    IF coalesce(trim(p_birth_city), '') = '' OR coalesce(trim(p_birth_province), '') = '' THEN
+        RAISE EXCEPTION 'City and province of birth are required';
+    END IF;
+    IF p_sex_gender IS NULL OR p_sex_gender NOT IN ('Male','Female','Other','Prefer not to say') THEN
+        RAISE EXCEPTION 'Select a valid sex or gender';
+    END IF;
+    IF p_civil_status IS NULL OR p_civil_status NOT IN ('Single','Married','Widowed','Separated','Divorced','Annulled') THEN
+        RAISE EXCEPTION 'Select a valid civil status';
+    END IF;
+    IF coalesce(trim(p_citizenship), '') = '' THEN
+        RAISE EXCEPTION 'Citizenship or nationality is required';
+    END IF;
+    IF coalesce(trim(p_house_lot_unit), '') = ''
+       OR coalesce(trim(p_street_name), '') = ''
+       OR coalesce(trim(p_barangay), '') = ''
+       OR coalesce(trim(p_city_municipality), '') = ''
+       OR coalesce(trim(p_province), '') = '' THEN
+        RAISE EXCEPTION 'House or unit, street, barangay, city or municipality, and province are required';
+    END IF;
+    IF p_moved_in IS NULL OR p_moved_in > CURRENT_DATE THEN
+        RAISE EXCEPTION 'Enter a valid month and year moved in';
+    END IF;
+    IF p_residency_tenure IS NULL OR p_residency_tenure NOT IN ('Homeowner','Tenant/Renter','Boarder','Living with relatives') THEN
+        RAISE EXCEPTION 'Select a valid residency status';
+    END IF;
+    IF coalesce(trim(p_household_head_landlord), '') = '' THEN
+        RAISE EXCEPTION 'Household head or landlord name is required';
+    END IF;
+
+    v_fullname := concat_ws(' ', trim(p_first_name), nullif(trim(coalesce(p_middle_name, '')), ''),
+                            trim(p_last_name), nullif(trim(coalesce(p_name_suffix, '')), ''));
+    v_address := concat_ws(', ', trim(p_house_lot_unit),
+                           nullif(trim(coalesce(p_block_building, '')), ''),
+                           trim(p_street_name),
+                           nullif(trim(coalesce(p_purok_zone_sitio, '')), ''),
+                           nullif(trim(coalesce(p_subdivision_village, '')), ''),
+                           trim(p_barangay), trim(p_city_municipality), trim(p_province));
+
+    IF p_resident_id IS NULL THEN
+        INSERT INTO resident_directory (
+            fullname, first_name, middle_name, last_name, name_suffix, date_of_birth,
+            birth_city, birth_province, sex_gender, civil_status, citizenship,
+            house_lot_unit, block_building, street_name, purok_zone_sitio, subdivision_village,
+            barangay, city_municipality, province, moved_in, residency_tenure, household_head_landlord
+        ) VALUES (
+            v_fullname, trim(p_first_name), nullif(trim(coalesce(p_middle_name, '')), ''),
+            trim(p_last_name), nullif(trim(coalesce(p_name_suffix, '')), ''), p_date_of_birth,
+            trim(p_birth_city), trim(p_birth_province), p_sex_gender, p_civil_status,
+            trim(p_citizenship), trim(p_house_lot_unit), nullif(trim(coalesce(p_block_building, '')), ''),
+            trim(p_street_name), nullif(trim(coalesce(p_purok_zone_sitio, '')), ''),
+            nullif(trim(coalesce(p_subdivision_village, '')), ''), trim(p_barangay),
+            trim(p_city_municipality), trim(p_province), p_moved_in, p_residency_tenure,
+            trim(p_household_head_landlord)
+        );
+    ELSE
+        UPDATE resident_directory
+           SET fullname = v_fullname,
+               first_name = trim(p_first_name),
+               middle_name = nullif(trim(coalesce(p_middle_name, '')), ''),
+               last_name = trim(p_last_name),
+               name_suffix = nullif(trim(coalesce(p_name_suffix, '')), ''),
+               date_of_birth = p_date_of_birth,
+               birth_city = trim(p_birth_city),
+               birth_province = trim(p_birth_province),
+               sex_gender = p_sex_gender,
+               civil_status = p_civil_status,
+               citizenship = trim(p_citizenship),
+               house_lot_unit = trim(p_house_lot_unit),
+               block_building = nullif(trim(coalesce(p_block_building, '')), ''),
+               street_name = trim(p_street_name),
+               purok_zone_sitio = nullif(trim(coalesce(p_purok_zone_sitio, '')), ''),
+               subdivision_village = nullif(trim(coalesce(p_subdivision_village, '')), ''),
+               barangay = trim(p_barangay),
+               city_municipality = trim(p_city_municipality),
+               province = trim(p_province),
+               moved_in = p_moved_in,
+               residency_tenure = p_residency_tenure,
+               household_head_landlord = trim(p_household_head_landlord),
+               updated_at = now()
+         WHERE resident_id = p_resident_id
+         RETURNING user_id INTO v_user_id;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Resident record % not found', p_resident_id;
+        END IF;
+        IF v_user_id IS NOT NULL THEN
+            UPDATE users SET fullname = v_fullname, address = v_address WHERE id = v_user_id;
+        END IF;
+    END IF;
 END $$;
 
 CREATE OR REPLACE PROCEDURE sp_delete_user(IN p_user_id int)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
-    DELETE FROM users WHERE id = p_user_id AND role = 'resident';
-    IF NOT FOUND THEN RAISE EXCEPTION 'Resident % not found', p_user_id; END IF;
+    DELETE FROM users WHERE id = p_user_id AND role IN ('resident', 'family_rep');
+    IF NOT FOUND THEN RAISE EXCEPTION 'Resident account % not found', p_user_id; END IF;
 EXCEPTION
     WHEN foreign_key_violation THEN
         RAISE EXCEPTION 'Cannot delete resident %: has aid requests on record', p_user_id;
@@ -290,8 +568,8 @@ CREATE OR REPLACE PROCEDURE sp_create_aid_request(
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE v_status text;
 BEGIN
-    SELECT status INTO v_status FROM users WHERE id = p_user_id AND role = 'resident';
-    IF NOT FOUND THEN RAISE EXCEPTION 'Resident not found'; END IF;
+    SELECT status INTO v_status FROM users WHERE id = p_user_id AND role IN ('resident', 'family_rep');
+    IF NOT FOUND THEN RAISE EXCEPTION 'Resident account not found'; END IF;
     IF v_status <> 'approved' THEN
         RAISE EXCEPTION 'Your account must be approved before you can request aid';
     END IF;
@@ -372,6 +650,9 @@ END $$;
 DROP TRIGGER IF EXISTS trg_audit_users ON users;
 CREATE TRIGGER trg_audit_users     AFTER INSERT OR UPDATE OR DELETE ON users
     FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('id');
+DROP TRIGGER IF EXISTS trg_audit_resident_directory ON resident_directory;
+CREATE TRIGGER trg_audit_resident_directory AFTER INSERT OR UPDATE OR DELETE ON resident_directory
+    FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('resident_id');
 DROP TRIGGER IF EXISTS trg_audit_requests ON aid_requests;
 CREATE TRIGGER trg_audit_requests  AFTER INSERT OR UPDATE OR DELETE ON aid_requests
     FOR EACH ROW EXECUTE FUNCTION trg_fn_audit('request_id');
@@ -491,9 +772,13 @@ GRANT EXECUTE ON PROCEDURE sp_update_profile(int,text,text,text)              TO
 GRANT role_resident TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_search_requests(text,text,int,int,date,date,text,text,int,int) TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_search_users(text,text,text,text,int,int)                      TO role_admin;
+GRANT EXECUTE ON FUNCTION  fn_search_residents(text,text,text,int,int)                      TO role_admin;
+GRANT EXECUTE ON FUNCTION  fn_resident_details(int)                                          TO role_admin;
 GRANT EXECUTE ON FUNCTION  fn_request_report(date,date)                                      TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_update_request_status(bigint,text,int,text) TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_review_user(int,text,text)                  TO role_admin;
+GRANT EXECUTE ON PROCEDURE sp_update_user_role(int,text)                  TO role_admin;
+GRANT EXECUTE ON PROCEDURE sp_save_resident_details(int,text,text,text,text,date,text,text,text,text,text,text,text,text,text,text,text,text,text,date,text,text) TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_delete_user(int)                            TO role_admin;
 GRANT EXECUTE ON PROCEDURE sp_restock(int,int)                            TO role_admin;
 GRANT SELECT ON audit_log TO role_admin;
@@ -510,8 +795,8 @@ END $$;
 CREATE OR REPLACE FUNCTION fn_admin_stats()
 RETURNS TABLE (residents bigint, pending_accounts bigint, pending_requests bigint, stock_units bigint)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
-    SELECT (SELECT count(*) FROM users WHERE role = 'resident' AND status = 'approved'),
-           (SELECT count(*) FROM users WHERE role = 'resident' AND status = 'pending'),
+    SELECT (SELECT count(*) FROM users WHERE role IN ('resident', 'family_rep') AND status = 'approved'),
+           (SELECT count(*) FROM users WHERE role IN ('resident', 'family_rep') AND status = 'pending'),
            (SELECT count(*) FROM aid_requests WHERE status = 'Pending'),
            (SELECT coalesce(sum(stock_qty), 0) FROM relief_stock)::bigint;
 $$;

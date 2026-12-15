@@ -6,6 +6,7 @@
 --
 -- It adds:
 --   * stubs.sent_at  -> a stub is only visible to the resident after "Distribute stub"
+--   * Family Representative eligibility for new stubs; existing stub recipients keep their records
 --   * rules + audit triggers for stubs, distributions and announcements
 --   * functions: distributions list, family representatives, resident's own stubs,
 --     announcements list, relief operation report
@@ -49,6 +50,12 @@ BEGIN
         UPDATE stubs SET sent_at = now();
     END IF;
 END $$;
+
+-- Preserve existing stub recipients as Family Representatives.
+UPDATE users
+   SET role = 'family_rep'
+ WHERE role = 'resident'
+   AND id IN (SELECT DISTINCT user_id FROM stubs);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_stubs_user_distribution ON stubs (user_id, distribution_id);
 CREATE INDEX IF NOT EXISTS idx_stubs_distribution ON stubs (distribution_id, status);
@@ -104,7 +111,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     ORDER BY d.schedule DESC, d.id DESC;
 $$;
 
--- family representatives = approved resident accounts; filter by their stub state
+-- Family Representatives are the approved resident accounts eligible for stubs.
 CREATE OR REPLACE FUNCTION fn_family_reps(
     p_distribution_id int, p_search text DEFAULT NULL, p_filter text DEFAULT NULL,
     p_limit int DEFAULT 15, p_offset int DEFAULT 0)
@@ -116,7 +123,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
            s.code::text, s.status::text, s.sent_at, s.claimed_at, count(*) OVER ()
     FROM users u
     LEFT JOIN stubs s ON s.user_id = u.id AND s.distribution_id = p_distribution_id
-    WHERE u.role = 'resident' AND u.status = 'approved'
+    WHERE (u.role = 'family_rep' OR s.id IS NOT NULL) AND u.status = 'approved'
       AND (p_search IS NULL OR u.fullname ILIKE '%' || p_search || '%')
       AND (p_filter IS NULL
            OR (p_filter = 'nostub'  AND s.id IS NULL)
@@ -191,7 +198,7 @@ EXCEPTION
         RAISE EXCEPTION 'Cannot delete: stubs were already generated for this distribution';
 END $$;
 
--- Generate stubs. p_user_ids = NULL means "every approved family representative
+-- Generate stubs. p_user_ids = NULL means "every approved Family Representative
 -- that does not have a stub for this distribution yet".
 CREATE OR REPLACE PROCEDURE sp_generate_stubs(
     IN p_distribution_id int, IN p_user_ids int[], INOUT p_created int)
@@ -210,7 +217,7 @@ BEGIN
     SELECT u.id, p_distribution_id,
            'SR-' || lpad((v_base + row_number() OVER (ORDER BY u.id))::text, 4, '0')
     FROM users u
-    WHERE u.role = 'resident' AND u.status = 'approved'
+    WHERE u.role = 'family_rep' AND u.status = 'approved'
       AND (p_user_ids IS NULL OR u.id = ANY (p_user_ids))
       AND NOT EXISTS (SELECT 1 FROM stubs s
                        WHERE s.user_id = u.id AND s.distribution_id = p_distribution_id);
